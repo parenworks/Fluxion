@@ -23,7 +23,18 @@ Override or wrap with :around methods for custom content types."))
                           while byte do (vector-push-extend byte buf))
                     (babel:octets-to-string buf :encoding :utf-8))))
             (when (and body-string (plusp (length body-string)))
-              (cl-json:decode-json-from-string body-string)))
+              (let ((decoded (cl-json:decode-json-from-string body-string)))
+                (mapcar (lambda (pair)
+                          (let* ((raw (string-downcase (symbol-name (car pair))))
+                                 (key (with-output-to-string (s)
+                                        (loop for i below (length raw)
+                                              if (and (char= (char raw i) #\-)
+                                                      (< (1+ i) (length raw))
+                                                      (char= (char raw (1+ i)) #\-))
+                                                do (write-char #\_ s) (incf i)
+                                              else do (write-char (char raw i) s)))))
+                            (cons key (cdr pair))))
+                        decoded))))
         (error () nil)))))
 
 (defun get-request-path (env)
@@ -33,6 +44,16 @@ Override or wrap with :around methods for custom content types."))
 (defun get-request-method (env)
   "Extract the request method keyword from Clack ENV."
   (getf env :request-method :get))
+
+(defun parse-query-string (env)
+  "Parse QUERY-STRING from Clack ENV into an alist of (string . string) pairs."
+  (let ((qs (getf env :query-string "")))
+    (when (and qs (plusp (length qs)))
+      (loop for pair in (uiop:split-string qs :separator "&")
+            for eq-pos = (position #\= pair)
+            when eq-pos
+              collect (cons (subseq pair 0 eq-pos)
+                            (subseq pair (1+ eq-pos)))))))
 
 ;;; -------------------------------------------------------
 ;;; Static file serving
@@ -57,6 +78,19 @@ Override or wrap with :around methods for custom content types."))
          (filepath (merge-pathnames relative static-dir))
          (content-type (guess-content-type relative)))
     (serve-static-file filepath content-type)))
+
+(defun serve-favicon (app)
+  "Serve a favicon from the app's static directory.
+Searches for favicon.ico, favicon.svg, and favicon.png in order."
+  (let ((static-dir (or (app-static-dir app)
+                        (asdf:system-relative-pathname "fluxion" "static/"))))
+    (loop for (name . ctype) in '(("favicon.ico" . "image/x-icon")
+                                   ("favicon.svg" . "image/svg+xml")
+                                   ("favicon.png" . "image/png"))
+          for path = (merge-pathnames name static-dir)
+          when (probe-file path)
+            return (list 200 (list :content-type ctype) (pathname path))
+          finally (return (list 404 '(:content-type "text/plain") '("Not Found"))))))
 
 (defun guess-content-type (filename)
   "Guess content-type from file extension."
@@ -178,6 +212,10 @@ HTML page response."
           ((alexandria:starts-with-subseq "/static/" path)
            (finish-request (static-file-handler app env)))
 
+          ;; Favicon (check static dir for common favicon files)
+          ((string= path "/favicon.ico")
+           (finish-request (serve-favicon app)))
+
           ;; Everything else needs a session
           (t
            (multiple-value-bind (session new-session-p)
@@ -210,7 +248,7 @@ HTML page response."
                                        (unwind-protect
                                             (handler-case
                                                 (loop until (eq-closed-p queue) do
-                                                  (let ((events (dequeue-all-events queue :timeout 15)))
+                                                  (let ((events (dequeue-all-events queue :timeout 5)))
                                                     (if events
                                                         (dolist (event events)
                                                           (funcall writer (format-sse-event event)))
@@ -237,7 +275,8 @@ HTML page response."
                        ;; CLOS component actions (POST /action/component-id/action-name)
                        ((and (eq method :post)
                              (alexandria:starts-with-subseq "/action/" path))
-                        (let ((params (parse-request-body env)))
+                        (let ((params (append (parse-query-string env)
+                                              (parse-request-body env))))
                           (or (dispatch-component-action app path params :session session)
                               (list 404
                                     '(:content-type "text/plain")

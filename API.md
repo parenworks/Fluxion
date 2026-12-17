@@ -331,6 +331,7 @@ Slots:
 - **`started-at`** - Universal time when the server was started.
 - **`request-log`** - When non-nil, log every request to *standard-output*.
 - **`middleware`** - List of middleware-entry structs applied at start time.
+- **`session-store`** - Pluggable session store for persistence. Default is in-memory only.
 
 ### Class: `fluxion-error`
 
@@ -339,6 +340,11 @@ Base condition for all Fluxion framework errors.
 Slots:
 
 - **`message`**
+
+### Class: `memory-session-store`
+
+No-op session store. Sessions live only in memory.
+This is the default and preserves existing behaviour.
 
 ### Class: `request-parse-error`
 
@@ -391,6 +397,8 @@ MIDDLEWARE is a function of (handler) that returns a new handler.
 NAME is an optional keyword for identification and removal.
 Middleware is applied in registration order (first = outermost).
 
+**`app-component-factories (object)`**
+
 **`app-handler (app)`** - The running Clack handler reference (used for stopping the server).
 
 **`app-middleware (object)`**
@@ -403,6 +411,8 @@ Middleware is applied in registration order (first = outermost).
 
 **`app-session-lock (app)`** - Lock protecting concurrent access to the session store.
 
+**`app-session-store (object)`**
+
 **`app-session-ttl (app)`** - Session time-to-live in seconds before idle expiry.
 
 **`app-sessions (app)`** - Hash table of active sessions keyed by session-id string.
@@ -413,11 +423,25 @@ Middleware is applied in registration order (first = outermost).
 
 **`component-not-found-id (condition)`** - The component-id string that could not be resolved.
 
+**`delete-session (store session-id)`** - Remove a session from the backing store.
+Called when a session is reaped or explicitly invalidated.
+
 **`eq-closed-p (queue)`** - Whether the event queue has been closed.
 
 **`find-component (app id &key session)`** - Find a component by ID. Checks session first, then global registry.
 
 **`fluxion-error-message (condition)`** - Human-readable error message for the condition.
+
+**`gc-sessions (store ttl)`** - Remove sessions from the backing store that have not been accessed
+within TTL seconds. Returns the number of sessions removed.
+
+**`load-all-sessions (store)`** - Load all sessions from the backing store.
+Used on server restart to restore active sessions.
+Returns a list of SESSION instances.
+
+**`load-session (store session-id)`** - Load a session by ID from the backing store.
+Returns a SESSION instance or NIL if not found.
+Components and event queues are not restored (they are runtime-only).
 
 **`parse-request-body (env)`** - Parse the request body from a Clack ENV as a JSON alist.
 Returns NIL if no body or parse failure.
@@ -441,11 +465,15 @@ that returns a fresh component instance.
 
 **`session-components (session)`** - Hash table of component instances for this session, keyed by component-id.
 
+**`session-created-at (object)`**
+
 **`session-csrf-token (session)`** - The session's CSRF token string. Validated on every POST request.
 
 **`session-event-queue (session)`** - The SSE event queue for this session. Created on first /sse connection.
 
 **`session-id (session)`** - Unique session identifier string (used as the cookie value).
+
+**`session-last-accessed-at (object)`**
 
 **`session-not-found-id (condition)`** - The session-id string that could not be resolved.
 
@@ -457,6 +485,12 @@ that returns a fresh component instance.
 :PORT and :SERVER overrides, :ADDRESS (default 127.0.0.1) and :DEBUG (default T).
 
 **`stop (app)`** - Stop the Fluxion application server.
+
+**`store-session (store session)`** - Persist SESSION to the backing store. Called on session creation
+and periodically on mutation (touch, auth changes).
+
+**`store-setup (store)`** - One-time initialization for the store (create tables, etc.).
+Idempotent: safe to call multiple times.
 
 ### Macros
 
@@ -540,6 +574,9 @@ STREAM: output stream (default *standard-output*).
 SKIP-HEALTH: when T, omit GET /health from the log.
 
 **`make-router (&key not-found-handler)`** - Create a new router instance.
+
+**`parse-form-body (env)`** - Parse a URL-encoded form body from ENV, returning an alist of string pairs.
+Caches the raw body string on ENV so the stream only needs to be read once.
 
 **`patch (stream component &key (mode morph))`** - Convenience: render COMPONENT and write a patch event to STREAM.
 
@@ -757,5 +794,1244 @@ Defaults to "#error-{field-name}".
 CLASS is the CSS class added to the error element (default: "field-error").
 
 Returns a list of SSE events suitable for returning from an action handler.
+
+---
+
+## Hooks - inter-module event communication with triggers, priorities, and switches
+
+Package: `fluxion.hooks`
+
+### Class: `hook-not-found`
+
+Slots:
+
+- **`name`**
+
+### Class: `trigger-error`
+
+Slots:
+
+- **`hook`**
+- **`trigger`**
+- **`cause`**
+
+### Functions
+
+**`add-trigger (hook-name trigger-name &key (priority 0) handler)`** - Register a trigger on a hook.
+HOOK-NAME is the hook to attach to.
+TRIGGER-NAME is a unique identifier for this trigger.
+PRIORITY controls execution order (lower runs first).
+HANDLER is a function that receives the hook's arguments.
+
+**`all-hooks ()`** - Return a list of all defined hook-def structs.
+
+**`clear-all ()`** - Remove all hooks and triggers.
+
+**`define-hook (name &key (description ) (args 'nil))`** - Define a named hook (extension point).
+NAME is a keyword symbol identifying the hook.
+DESCRIPTION documents what the hook does.
+ARGS is a list of argument names for documentation.
+
+**`disable-trigger (hook-name trigger-name)`** - Disable a trigger without removing it.
+
+**`enable-trigger (hook-name trigger-name)`** - Enable a previously disabled trigger.
+
+**`hook-defined-p (name)`** - Return T if a hook with NAME is defined.
+
+**`hook-info (name)`** - Return the hook-def struct for NAME, or NIL.
+
+**`remove-trigger (hook-name trigger-name)`** - Remove a trigger from a hook.
+
+**`trigger (hook-name &rest args)`** - Fire a hook, running all enabled triggers in priority order.
+Returns the result of the last trigger, or NIL if none ran.
+Signals TRIGGER-ERROR if a handler fails.
+
+**`trigger-collect (hook-name &rest args)`** - Fire a hook and collect results from all enabled triggers.
+Returns a list of (trigger-name . result) pairs.
+
+**`triggers-for (hook-name)`** - Return the list of trigger-def structs for a hook, sorted by priority.
+
+**`undefine-hook (name)`** - Remove a hook definition and all its triggers.
+
+---
+
+## Log - structured logging with categories and levels
+
+Package: `fluxion.log`
+
+### Class: `file-log-backend`
+
+Log backend that writes to a file with size-based rotation.
+
+Slots:
+
+- **`path`**
+- **`max-size`**
+- **`max-files`**
+- **`lock`**
+- **`stream`**
+
+### Class: `log-backend`
+
+Abstract base class for log backends.
+
+### Class: `log-entry`
+
+A structured log entry.
+
+Slots:
+
+- **`level`**
+- **`category`**
+- **`message`**
+- **`timestamp`**
+- **`data`**
+
+### Class: `multi-log-backend`
+
+Log backend that writes to multiple backends.
+
+Slots:
+
+- **`backends`**
+
+### Class: `null-log-backend`
+
+Log backend that discards all messages.
+
+### Class: `stream-log-backend`
+
+Log backend that writes formatted text to a stream.
+
+Slots:
+
+- **`stream`**
+- **`lock`**
+
+### Generic Functions
+
+**`backend-write (backend entry)`** - Write a log entry to the backend.
+
+### Functions
+
+**`debug (format-string &rest args)`** - Log a message at DEBUG level.
+The last keyword arguments :category and :data are extracted if present.
+
+**`error (format-string &rest args)`** - Log a message at ERROR level.
+The last keyword arguments :category and :data are extracted if present.
+
+**`fatal (format-string &rest args)`** - Log a message at FATAL level.
+The last keyword arguments :category and :data are extracted if present.
+
+**`info (format-string &rest args)`** - Log a message at INFO level.
+The last keyword arguments :category and :data are extracted if present.
+
+**`level-value (level)`** - Return the numeric severity of LEVEL. Higher = more severe.
+
+**`log (level message &key category data)`** - Log a message at LEVEL.
+CATEGORY is an optional keyword for filtering.
+DATA is a plist of structured key-value pairs.
+
+**`make-file-log-backend (path &key (max-size (* 10 1024 1024)) (max-files 5))`** - Create a file log backend.
+PATH is the log file path.
+MAX-SIZE is the maximum file size before rotation (default 10MB).
+MAX-FILES is the number of rotated files to keep (default 5).
+
+**`make-multi-log-backend (&rest backends)`** - Create a multi backend that fans out to all given backends.
+
+**`make-null-log-backend ()`** - Create a null log backend.
+
+**`make-stream-log-backend (&key (stream *standard-output*))`** - Create a stream log backend.
+
+**`set-category-level (category level)`** - Set the minimum log level for a specific CATEGORY.
+Pass NIL as LEVEL to remove the override.
+
+**`severe (format-string &rest args)`** - Log a message at SEVERE level.
+The last keyword arguments :category and :data are extracted if present.
+
+**`trace (format-string &rest args)`** - Log a message at TRACE level.
+The last keyword arguments :category and :data are extracted if present.
+
+**`warn (format-string &rest args)`** - Log a message at WARN level.
+The last keyword arguments :category and :data are extracted if present.
+
+### Variables
+
+**`*backend*`** *(variable)* - The currently active log backend.
+
+**`*category-levels*`** *(variable)* - Per-category minimum log levels. Overrides *level* for specific categories.
+
+**`*level*`** *(variable)* - Minimum log level. Messages below this level are suppressed.
+
+**`*timestamp-format*`** *(variable)* - Timestamp format specification.
+
+**`+levels+`** *(variable)* - Log levels in ascending severity order.
+
+### Other
+
+**`entry-category`**
+
+**`entry-data`**
+
+**`entry-level`**
+
+**`entry-message`**
+
+**`entry-timestamp`**
+
+---
+
+## Client - Parenscript runtime compilation
+
+Package: `fluxion.client`
+
+### Functions
+
+**`build-client (&key (output-path (system-relative-pathname fluxion static/fluxion.js)))`** - Compile the Fluxion Parenscript runtime and write it to OUTPUT-PATH.
+
+**`client-js-string ()`** - Return the Fluxion browser runtime as a JavaScript string.
+
+---
+
+## Umbrella Package (fluxion / fx) - re-exports key symbols
+
+Package: `fluxion`
+
+This package re-exports symbols from other Fluxion packages for convenience. All symbols below are documented in full under their home package.
+
+### From `fluxion.cells`
+
+- `cell`
+- `cell-name`
+- `cell-value`
+- `computed-cell`
+- `connect`
+- `disconnect`
+- `fire-propagator`
+- `make-cell`
+- `make-computed`
+- `make-propagator`
+- `propagator`
+- `recompute`
+- `remove-propagator`
+- `unwatch`
+- `watch`
+- `with-cell-lock`
+- `with-transaction`
+
+### From `fluxion.components`
+
+- `add-child`
+- `clear-dirty`
+- `component`
+- `component-children`
+- `component-connected`
+- `component-id`
+- `component-mounted`
+- `component-parent`
+- `component-root`
+- `component-selector`
+- `component-session`
+- `component-unmounted`
+- `defaction`
+- `defcomponent`
+- `find-child`
+- `handle-action`
+- `mark-dirty`
+- `patch-component`
+- `remove-child`
+- `render`
+
+### From `fluxion.events`
+
+- `make-append-event`
+- `make-patch-event`
+- `make-prepend-event`
+- `make-redirect-event`
+- `make-remove-event`
+- `make-script-event`
+- `make-signal-event`
+
+### From `fluxion.protocol`
+
+- `format-sse-event`
+- `write-sse-event`
+
+### From `fluxion.render`
+
+- `csrf-meta-tag`
+- `fluxion-script-tag`
+- `render-page`
+- `render-to-string`
+
+### From `fluxion.server`
+
+- `*current-session*`
+- `add-middleware`
+- `add-route`
+- `app-handler`
+- `app-session-lock`
+- `app-sessions`
+- `authenticate`
+- `authenticated-p`
+- `clear-middleware`
+- `defroute`
+- `dispatch-route`
+- `find-component`
+- `fluxion-app`
+- `has-role-p`
+- `logout`
+- `make-cors-middleware`
+- `make-fluxion-app`
+- `make-rate-limiter`
+- `make-request-logger`
+- `make-router`
+- `patch`
+- `push-component-patch`
+- `push-event`
+- `push-events`
+- `register-action`
+- `register-component`
+- `register-component-factory`
+- `remove-middleware`
+- `require-auth`
+- `require-role`
+- `router`
+- `router-handler`
+- `send-event`
+- `session`
+- `session-component`
+- `session-csrf-token`
+- `session-user`
+- `session-user-roles`
+- `start`
+- `stop`
+
+### From `fluxion.validation`
+
+- `clear-error-events`
+- `errors-alist`
+- `field-error`
+- `valid-p`
+- `validate`
+- `validation-error-events`
+
+---
+
+## Database - backend protocol, connection management, collection CRUD, query DSL
+
+Package: `fluxion.db`
+
+### Class: `backend`
+
+Abstract base class for database backends.
+Every backend (SQLite, PostgreSQL, etc.) subclasses this and implements
+the required generic functions.
+
+### Class: `collection-already-exists`
+
+### Class: `collection-error`
+
+Slots:
+
+- **`name`**
+
+### Class: `connection-already-open`
+
+### Class: `connection-failed`
+
+### Class: `database-error`
+
+Slots:
+
+- **`message`**
+
+### Class: `invalid-collection`
+
+### Class: `invalid-field`
+
+Slots:
+
+- **`name`**
+
+### Generic Functions
+
+**`%alter (backend name structure)`** - Alter collection NAME to match STRUCTURE.
+Adds missing columns. Does not remove or rename existing columns.
+
+**`%collection-exists-p (backend name)`** - Return T if collection NAME exists.
+
+**`%collection-structure (backend name)`** - Return the structure of collection NAME as a list
+of (field-name field-type) pairs.
+
+**`%collections (backend)`** - Return a list of collection name strings.
+
+**`%count (backend collection query)`** - Count records in COLLECTION matching QUERY.
+
+**`%create (backend name structure &key if-exists)`** - Create a collection NAME with STRUCTURE.
+STRUCTURE is a list of (field-name field-type) pairs.
+IF-EXISTS is :error (default) or :ignore.
+
+**`%drop (backend name)`** - Drop (delete) collection NAME.
+
+**`%empty (backend name)`** - Remove all records from collection NAME.
+
+**`%execute-transaction (backend thunk)`** - Execute THUNK within a database transaction.
+Commits on normal return, rolls back on error.
+
+**`%insert (backend collection data)`** - Insert DATA (an alist of field-value pairs) into COLLECTION.
+Returns the new record's ID.
+
+**`%iterate (backend collection query function &key fields skip amount sort unique)`** - Call FUNCTION once per record from COLLECTION matching QUERY.
+FUNCTION receives an alist for each record.
+
+**`%remove (backend collection query &key skip amount sort)`** - Remove records from COLLECTION matching QUERY.
+
+**`%select (backend collection query &key fields skip amount sort unique)`** - Select records from COLLECTION matching QUERY.
+Returns a list of alists. Each alist has string keys.
+FIELDS: list of field names to return, or NIL for all.
+SKIP: number of records to skip.
+AMOUNT: max records to return.
+SORT: list of (field . :asc/:desc) pairs.
+UNIQUE: if T, return only distinct records.
+
+**`%update (backend collection query data &key skip amount sort)`** - Update records in COLLECTION matching QUERY with DATA.
+DATA is an alist of field-value pairs to set.
+
+**`collection-error-name (condition)`**
+
+**`connect (backend &key)`** - Open a database connection using BACKEND.
+Sets *backend* to the connected backend instance. Returns the backend.
+Keyword arguments are backend-specific (e.g. :database, :host, :port).
+
+**`connected-p (backend)`** - Return T if BACKEND has an active connection.
+
+**`database-error-message (condition)`**
+
+**`disconnect (backend)`** - Close the database connection for BACKEND.
+Clears *backend* if it points to this backend.
+
+**`invalid-field-name (condition)`**
+
+### Macros
+
+**`query (expr)`** *(macro)* - Compile a query DSL expression into (sql-string . parameter-list).
+Field names (second element in comparisons) are always treated as symbols.
+Value positions are evaluated at runtime, so variables work.
+
+Usage:
+  (db:query :all)
+  (db:query (:= name "Alice"))
+  (db:query (:= _id some-variable))
+  (db:query (:and (:= role "admin") (:> age 21)))
+
+**`with-connection ((backend &rest connect-args) &body body)`** *(macro)* - Execute BODY with BACKEND connected. Disconnects on exit.
+
+**`with-transaction (nil &body body)`** *(macro)* - Execute BODY within a database transaction.
+Commits on normal return, rolls back on error.
+
+### Functions
+
+**`alter (name structure)`** - Alter collection NAME to match STRUCTURE.
+Adds missing columns. Does not remove existing columns.
+
+**`collection-exists-p (name)`** - Return T if collection NAME exists.
+
+**`collection-structure (name)`** - Return the structure of collection NAME as a list of (field-name field-type) pairs.
+
+**`collections ()`** - Return a list of collection name strings.
+
+**`compile-query (expr)`** - Compile a query expression at runtime.
+Same as the query macro but accepts a runtime value.
+
+**`count (collection query)`** - Count records in COLLECTION matching QUERY.
+Example: (db:count "users" (db:query :all))
+
+**`create (name structure &key (if-exists error))`** - Create a collection NAME with STRUCTURE.
+STRUCTURE is a list of (field-name field-type) pairs, e.g.:
+  ((title :text) (count :integer) (active :boolean))
+An _id :integer primary key is added automatically.
+IF-EXISTS may be :error (default) or :ignore.
+
+**`current-backend ()`** - Return the currently active database backend, signalling an error if none.
+
+**`delete-by-id (collection id)`** - Delete a single record by primary key (_id).
+Example: (db:delete-by-id "tracks" 7)
+
+**`drop (name)`** - Drop (delete) collection NAME and all its data.
+
+**`empty (name)`** - Remove all records from collection NAME.
+
+**`ensure-id (value)`** - Coerce VALUE to a database ID (positive integer).
+Accepts integers and strings containing integers.
+
+**`exists-p (collection query)`** - Return T if at least one record in COLLECTION matches QUERY.
+Example: (db:exists-p "users" (db:query (:= email "a@b.com")))
+
+**`find-by-id (collection id &key fields)`** - Find a single record by primary key (_id).
+Returns an alist or NIL if not found.
+Example: (db:find-by-id "users" 42)
+
+**`insert (collection data)`** - Insert DATA (an alist) into COLLECTION. Returns the new record's ID.
+Example: (db:insert "users" '(("name" . "Alice") ("role" . "admin")))
+
+**`iterate (collection query function &key fields skip amount sort unique)`** - Call FUNCTION once per matching record (as alist) from COLLECTION.
+Example: (db:iterate "users" (db:query :all) #'print)
+
+**`remove (collection query &key skip amount sort)`** - Remove records from COLLECTION matching QUERY.
+Example: (db:remove "users" (db:query (:= name "test")))
+
+**`select (collection query &key fields skip amount sort unique)`** - Select records from COLLECTION matching QUERY.
+Returns a list of alists.
+Example: (db:select "users" (db:query (:= name "Alice")))
+
+**`select-one (collection query &key fields)`** - Select a single record from COLLECTION matching QUERY, or NIL.
+
+**`update (collection query data &key skip amount sort)`** - Update records in COLLECTION matching QUERY with DATA (alist).
+Example: (db:update "users" (db:query (:= _id 1)) '(("role" . "admin")))
+
+### Variables
+
+**`*backend*`** *(variable)* - The currently active database backend instance.
+
+### Other
+
+**`backend-connected-p`**
+
+**`backend-name`**
+
+**`field-type`**
+
+**`id`**
+
+---
+
+## Query DSL - s-expression query compiler, SQL generation helpers
+
+Package: `fluxion.db.query`
+
+### Macros
+
+**`query (expr)`** *(macro)* - Compile a query DSL expression at macro-expansion time when possible.
+Returns a (sql-string . parameter-list) cons at runtime.
+
+Usage:
+  (db:query :all)
+  (db:query (:= 'name "Alice"))
+  (db:query (:and (:= 'role "admin") (:> 'age 21)))
+
+### Functions
+
+**`compile-alter-table (name new-columns)`** - Generate ALTER TABLE statements to add NEW-COLUMNS to NAME.
+Returns a list of SQL strings.
+
+**`compile-create-table (name structure)`** - Generate a CREATE TABLE SQL string for NAME with STRUCTURE.
+STRUCTURE is a list of (field-name field-type) pairs.
+An _id INTEGER PRIMARY KEY AUTOINCREMENT column is prepended.
+Returns the SQL string (no parameters needed).
+
+**`compile-delete (table query-compiled)`** - Generate a DELETE statement for TABLE.
+QUERY-COMPILED is (where-sql . params) from compile-query.
+Returns (sql-string . parameter-list).
+
+**`compile-fields (fields)`** - Compile a field list to a SQL column list string.
+NIL means all columns (*).
+
+**`compile-insert (table data)`** - Generate an INSERT statement for TABLE with DATA (alist).
+Returns (sql-string . parameter-list).
+
+**`compile-query (expr)`** - Compile a query expression into (sql-string . reversed-parameter-list).
+Example:
+  (compile-query '(:and (:= name "Alice") (:> age 21)))
+  => ("(\"name\" = ? AND \"age\" > ?)" "Alice" 21)
+
+**`compile-select (table query-compiled &key fields sort skip amount unique)`** - Generate a SELECT statement for TABLE.
+QUERY-COMPILED is (where-sql . params) from compile-query.
+Returns (sql-string . parameter-list).
+
+**`compile-sort (sort)`** - Compile a sort specification to a SQL ORDER BY clause.
+SORT is a list of (field . :asc/:desc) pairs.
+Returns a string like: ORDER BY "name" ASC, "age" DESC
+or NIL if sort is empty.
+
+**`compile-update (table query-compiled data)`** - Generate an UPDATE statement for TABLE.
+QUERY-COMPILED is (where-sql . params) from compile-query.
+DATA is an alist of fields to set.
+Returns (sql-string . parameter-list).
+
+**`field-name-sql (field)`** - Convert a field name (symbol or string) to a SQL column name string.
+Symbols are lowercased and hyphens become underscores.
+Strings are used verbatim (for literal column names with hyphens).
+
+**`field-type-sql (type)`** - Convert a portable field type keyword to SQL type string.
+
+**`quote-identifier (name)`** - Quote a SQL identifier (table or column name) with double quotes.
+Handles qualified names like users._id by quoting each part separately.
+
+---
+
+## Data Model - record objects with field access, model-level CRUD
+
+Package: `fluxion.db.model`
+
+### Class: `data-model`
+
+A database record as a first-class object.
+Provides field-level access without SQL.
+
+Slots:
+
+- **`collection`** - The collection (table) this model belongs to.
+- **`id`** - The record's database ID, or NIL if not yet persisted.
+- **`fields`** - Hash table of field-name -> value.
+
+### Generic Functions
+
+**`model-collection (object)`**
+
+**`model-field-table (object)`**
+
+**`model-id (object)`**
+
+### Functions
+
+**`alist-to-model (collection alist)`** - Create a data model for COLLECTION from ALIST.
+If ALIST contains an "_id" key, it is set as the model ID.
+
+**`delete-model (model)`** - Delete MODEL from the database.
+
+**`get-all (collection query &key fields skip amount sort unique)`** - Select records from COLLECTION matching QUERY, returning data models.
+
+**`get-one (collection query &key fields)`** - Select a single record from COLLECTION matching QUERY, returning a data model or NIL.
+
+**`hull (collection)`** - Create an empty, unsaved data model for COLLECTION.
+This is a blank record ready to have fields set on it.
+
+**`hull-p (model)`** - Return T if MODEL is an empty hull (no ID and no fields set).
+
+**`insert-model (model)`** - Insert MODEL into the database. Sets MODEL's ID from the returned value.
+Returns MODEL.
+
+**`model-field (model field)`** - Get the value of FIELD (string) from MODEL.
+
+**`model-fields (model)`** - Return a list of field name strings for MODEL.
+
+**`model-new-p (model)`** - Return T if MODEL has not yet been persisted (no ID).
+
+**`model-to-alist (model)`** - Convert MODEL's fields to an alist of (field-name . value) pairs.
+Includes _id if set.
+
+**`save (model)`** - Save MODEL to the database.
+If the model is new (no ID), inserts it.
+If the model has an ID, updates the existing record.
+
+---
+
+## Relational Extension - joins between collections, raw SQL queries
+
+Package: `fluxion.rdb`
+
+### Generic Functions
+
+**`%join (backend type left-collection right-collection &key on query fields sort skip amount)`** - Execute a JOIN between LEFT-COLLECTION and RIGHT-COLLECTION.
+TYPE is one of :inner, :left, :right, or :cross.
+ON is a join condition as a query DSL expression using qualified field names.
+QUERY is an optional WHERE filter (compiled query cons).
+FIELDS is an optional list of qualified field names to return.
+SORT, SKIP, AMOUNT work as in db:select.
+Returns a list of alists.
+
+**`%sql-execute (backend sql params)`** - Execute raw SQL that does not return rows (INSERT, UPDATE, DELETE, DDL).
+PARAMS is a list of parameter values for ? placeholders.
+Returns the backend-specific result (typically row count or NIL).
+
+**`%sql-query (backend sql params)`** - Execute raw SQL that returns rows. PARAMS is a list of parameter values
+for ? placeholders. Returns a list of alists with string keys.
+
+### Macros
+
+**`join (type left-collection right-collection &key on query fields sort skip amount)`** *(macro)* - Execute a JOIN between two collections and return matching records.
+TYPE is :inner, :left, :right, or :cross.
+ON is the join condition as a query DSL expression with qualified field names.
+QUERY is an optional WHERE filter (from db:query).
+FIELDS is an optional list of qualified field symbols to select.
+SORT, SKIP, AMOUNT control ordering and pagination.
+
+Example:
+  (rdb:join :inner "users" "orders"
+    :on (:= users._id orders.user_id)
+    :query (db:query (:> orders.total 100))
+    :fields '(users.name orders.total)
+    :sort '((orders.total . :desc)))
+
+### Functions
+
+**`sql (sql &rest params)`** - Execute raw SQL that returns rows. Use ? placeholders for parameters.
+Returns a list of alists with string keys.
+
+This is an escape hatch for queries that the DSL cannot express.
+Prefer the structured API (db:select, rdb:join) when possible.
+
+Example:
+  (rdb:sql "SELECT u.name, COUNT(o._id) AS order_count
+             FROM users u JOIN orders o ON u._id = o.user_id
+             GROUP BY u.name HAVING COUNT(o._id) > ?" 5)
+
+**`sql-execute (sql &rest params)`** - Execute raw SQL that does not return rows (DDL, INSERT, UPDATE, DELETE).
+Use ? placeholders for parameters.
+
+Example:
+  (rdb:sql-execute "CREATE INDEX idx_users_name ON users (name)")
+
+---
+
+## Session Persistence - database-backed session store
+
+Package: `fluxion.session.db`
+
+### Class: `db-session-store`
+
+Session store backed by a fluxion.db database.
+Persists session metadata to a database table. Components and event
+queues are not persisted (they are recreated at runtime).
+
+Slots:
+
+- **`backend`** - The fluxion.db backend used for session storage.
+- **`collection`** - Name of the DB collection (table) for sessions.
+
+### Generic Functions
+
+**`session-store-backend (object)`**
+
+**`session-store-collection (object)`**
+
+### Functions
+
+**`make-db-session-store (backend &key (collection fluxion_sessions))`** - Create a database-backed session store.
+BACKEND is a connected fluxion.db backend instance.
+
+---
+
+## User System - accounts, extensible fields, hierarchical permissions
+
+Package: `fluxion.user`
+
+### Class: `permission-denied`
+
+Slots:
+
+- **`username`**
+- **`permission`**
+
+### Class: `user-already-exists`
+
+Slots:
+
+- **`username`**
+
+### Class: `user-error`
+
+Slots:
+
+- **`message`**
+
+### Class: `user-not-found`
+
+Slots:
+
+- **`username`**
+
+### Functions
+
+**`add-default-permissions (&rest permissions)`** - Add PERMISSIONS to the default set granted to new users.
+
+**`check (username permission)`** - Check if USERNAME has PERMISSION (or a parent of it).
+Hierarchical: "admin.users.edit" implies "admin.users" and "admin".
+Returns T if granted, NIL otherwise.
+
+**`create (username &key password fields)`** - Create a new user with USERNAME and optional PASSWORD and FIELDS.
+PASSWORD is hashed before storage. FIELDS is an alist of string key-value pairs.
+Returns the user's database ID.
+Signals USER-ALREADY-EXISTS if the username is taken.
+
+**`field (username field-name)`** - Return the value of FIELD-NAME for USERNAME, or NIL if not set.
+
+**`fields (username)`** - Return all extensible fields for USERNAME as an alist.
+Signals USER-NOT-FOUND if the user does not exist.
+
+**`get (username)`** - Get a user record as an alist by USERNAME.
+Returns an alist with "_id", "username", "password_hash" keys, or NIL.
+
+**`grant (username permission)`** - Grant PERMISSION to USERNAME. Idempotent.
+
+**`hash-password (password)`** - Hash PASSWORD using PBKDF2-SHA256. Returns a string encoding
+the salt and derived key in hex, separated by a colon.
+
+**`list-users ()`** - Return a list of all user records (alists).
+
+**`permissions (username)`** - Return a list of all permission strings granted to USERNAME.
+
+**`remove (username)`** - Remove a user and all associated fields and permissions.
+Signals USER-NOT-FOUND if the user does not exist.
+
+**`remove-field (username field-name)`** - Remove FIELD-NAME from USERNAME's extensible fields.
+
+**`revoke (username permission)`** - Revoke PERMISSION from USERNAME. Idempotent.
+
+**`set-field (username field-name value)`** - Set FIELD-NAME to VALUE for USERNAME.
+Creates the field if it does not exist, updates if it does.
+
+**`setup ()`** - Create the user, fields, and permissions tables if they do not exist.
+Idempotent: safe to call multiple times.
+
+**`user-id (user-or-username)`** - Return the database ID of a user. Accepts a user alist or username string.
+
+**`user-password-hash (user-alist)`** - Return the password hash from a user alist.
+
+**`user-username (user-alist)`** - Return the username from a user alist.
+
+**`user= (a b)`** - Return T if two user references identify the same user.
+Accepts user alists or username strings.
+
+**`verify-password (password hash-string)`** - Verify PASSWORD against a stored HASH-STRING (salt:key in hex).
+Returns T if the password matches.
+
+### Variables
+
+**`*default-permissions*`** *(variable)* - List of permission strings automatically granted to new users.
+Set before calling user:create to apply defaults.
+
+---
+
+## Authentication - login/logout, session-to-user binding, hooks
+
+Package: `fluxion.auth`
+
+### Class: `authentication-failed`
+
+Slots:
+
+- **`username`**
+
+### Class: `not-authenticated`
+
+### Functions
+
+**`current ()`** - Return the user alist for the current session, or NIL if not authenticated.
+
+**`current-user-id ()`** - Return the database ID of the current user, or NIL.
+
+**`login (username password)`** - Authenticate USERNAME with PASSWORD and bind to the current session.
+Returns the user alist on success.
+Signals AUTHENTICATION-FAILED if credentials are invalid.
+Requires *current-session* to be bound (i.e. called within a request).
+
+**`logout ()`** - Unbind the current user from the session.
+Clears user data, roles, and regenerates CSRF token.
+Returns T if a user was logged out, NIL if no user was bound.
+
+**`require-authenticated ()`** - Signal NOT-AUTHENTICATED if no user is bound to the current session.
+Use at the start of handlers that require login.
+
+### Variables
+
+**`*login-timeout*`** *(variable)* - Optional override for session TTL after login (in seconds).
+When set, the session expiry is adjusted after successful login.
+NIL means use the default session TTL.
+
+**`*on-login*`** *(variable)* - Function called after successful login with (user-alist session).
+Use for audit logging, analytics, etc.
+
+**`*on-logout*`** *(variable)* - Function called after logout with (username session).
+Use for cleanup, audit logging, etc.
+
+---
+
+## Ban System - IP-based access control with database persistence
+
+Package: `fluxion.ban`
+
+### Functions
+
+**`banned-p (ip)`** - Return T if IP is currently banned, NIL otherwise.
+Expired bans are treated as not banned (and cleaned up).
+
+**`clear-expired ()`** - Remove all expired bans from the database.
+Returns the number of bans removed.
+
+**`jail (ip &key (duration nil) (reason ))`** - Ban an IP address.
+DURATION is optional seconds until expiry (NIL = permanent).
+REASON is an optional description.
+If the IP is already banned, the ban is updated.
+
+**`jail-time (ip)`** - Return seconds remaining on the ban for IP, or NIL if not banned.
+Returns :permanent for permanent bans.
+
+**`list-bans ()`** - Return a list of all active ban records (alists).
+Expired bans are excluded.
+
+**`make-ban-middleware (&key (response-code 403) (response-body forbidden))`** - Return a Clack middleware that rejects requests from banned IPs.
+RESPONSE-CODE: HTTP status for banned requests (default 403).
+RESPONSE-BODY: response body string.
+
+**`release (ip)`** - Remove the ban on IP. Idempotent (no error if not banned).
+
+**`setup ()`** - Create the bans table if it does not exist. Idempotent.
+
+---
+
+## Rate Limiting - named per-resource limits with per-client tracking
+
+Package: `fluxion.rate`
+
+### Class: `rate-limit-exceeded`
+
+Slots:
+
+- **`limit-name`**
+- **`retry-after`**
+
+### Macros
+
+**`with-limitation ((name env) &body body)`** *(macro)* - Execute BODY if the named rate limit allows the request.
+If the limit is exceeded:
+  - Calls the on-exceeded handler if defined (uses its return value if non-nil)
+  - Otherwise returns a 429 Too Many Requests response
+ENV is the Clack request environment.
+
+### Functions
+
+**`check-limit (name env)`** - Check if the named rate limit allows this request.
+Returns (values allowed-p remaining retry-after).
+ALLOWED-P is T if the request is within limits.
+REMAINING is the number of requests left in the current window.
+RETRY-AFTER is seconds until the window resets (only meaningful when denied).
+
+**`client-ip (env)`** - Extract client IP from a Clack environment.
+
+**`client-session (env)`** - Extract session ID from a Clack environment (via cookie).
+
+**`client-user (env)`** - Extract authenticated user identifier from the current session.
+Falls back to IP if no user is bound.
+
+**`define-limit (name &key (window 60) (max-requests 10) (key-fn nil) (on-exceeded nil))`** - Define or redefine a named rate limit.
+NAME: keyword identifier.
+WINDOW: time window in seconds (default 60).
+MAX-REQUESTS: maximum requests per window (default 10).
+KEY-FN: function (env) returning a string key for per-client tracking.
+         NIL means use client IP.
+ON-EXCEEDED: optional function (env) called when limit is hit.
+             If it returns a response list, that response is used.
+
+**`find-limit (name)`** - Look up a rate limit by name. Returns the rate-limit struct or NIL.
+
+**`left (name env)`** - Return the number of requests remaining for the named limit.
+Does not consume a request.
+
+**`remove-limit (name)`** - Remove a named rate limit.
+
+**`reset-limit (name)`** - Clear all tracking data for a named limit. Useful for testing.
+
+### Variables
+
+**`*limits*`** *(variable)* - Registry of named rate limits, keyed by keyword.
+
+---
+
+## Cache - in-memory and persistent caching with TTL expiry
+
+Package: `fluxion.cache`
+
+### Class: `cache-backend`
+
+Abstract base class for cache backends.
+
+### Class: `db-cache-backend`
+
+Database-backed cache using fluxion.db.
+
+Slots:
+
+- **`table-name`**
+
+### Class: `memory-cache-backend`
+
+In-memory cache backend using a hash table.
+
+Slots:
+
+- **`store`**
+- **`lock`**
+
+### Generic Functions
+
+**`cache-clear (backend)`** - Remove all cache entries.
+
+**`cache-exists-p (backend name &optional variant)`** - Return T if a non-expired entry exists for NAME and optional VARIANT.
+
+**`cache-get (backend name &optional variant)`** - Retrieve a cached entry for NAME and optional VARIANT.
+Returns the cache-entry struct or NIL.
+
+**`cache-put (backend name value &key variant ttl)`** - Store VALUE under NAME with optional VARIANT and TTL (seconds).
+
+**`cache-remove (backend name &optional variant)`** - Remove the cache entry for NAME and optional VARIANT.
+
+### Macros
+
+**`with-cache ((name &optional ttl variant) &body body)`** *(macro)* - Execute BODY and cache the result under NAME.
+If a valid cached value exists, return it without executing BODY.
+TTL is the time-to-live in seconds (NIL = no expiry).
+VARIANT allows multiple cached values under the same NAME.
+
+### Functions
+
+**`clear ()`** - Remove all cache entries.
+
+**`exists-p (name &optional variant)`** - Return T if a non-expired cache entry exists for NAME.
+
+**`gc-expired ()`** - Remove all expired cache entries. Returns count removed.
+
+**`get (name &optional variant)`** - Retrieve the cached value for NAME (and optional VARIANT).
+Returns the value and T as second value if found, or NIL NIL if not cached.
+
+**`make-db-cache-backend (&key (table-name fluxion_cache))`** - Create a database-backed cache backend.
+
+**`make-memory-cache-backend ()`** - Create a new in-memory cache backend.
+
+**`put (name value &key variant ttl)`** - Store VALUE under NAME with optional VARIANT and TTL (seconds).
+Returns VALUE.
+
+**`remove (name &optional variant)`** - Remove the cached entry for NAME (and optional VARIANT).
+
+**`renew (name &optional variant)`** - Invalidate the cached entry for NAME (and optional VARIANT).
+Alias for REMOVE.
+
+**`setup (&optional (backend *backend*))`** - Create the cache table if it does not exist. Idempotent.
+
+### Variables
+
+**`*backend*`** *(variable)* - The currently active cache backend.
+
+---
+
+## Mail - email sending with templates and SMTP support
+
+Package: `fluxion.mail`
+
+### Class: `log-mail-backend`
+
+Mail backend that logs messages to a stream. Useful for development and testing.
+
+Slots:
+
+- **`stream`**
+- **`messages`**
+
+### Class: `mail-backend`
+
+Abstract base class for mail backends.
+
+### Class: `null-mail-backend`
+
+Mail backend that silently discards all messages.
+
+### Class: `sendmail-mail-backend`
+
+Mail backend using the sendmail command-line tool.
+
+Slots:
+
+- **`command`**
+
+### Class: `smtp-mail-backend`
+
+SMTP mail backend. Requires cl-smtp to be loaded.
+
+Slots:
+
+- **`host`**
+- **`port`**
+- **`ssl`**
+- **`username`**
+- **`password`**
+
+### Generic Functions
+
+**`backend-log (object)`**
+
+**`backend-send (backend to subject body &key from html-p headers)`** - Send an email via BACKEND.
+TO is a string (single recipient) or list of strings.
+SUBJECT is the email subject.
+BODY is the email body text.
+FROM is the sender address (defaults to *from*).
+HTML-P if true, the body is HTML.
+HEADERS is an alist of additional headers.
+
+### Functions
+
+**`make-log-mail-backend (&key (stream *standard-output*))`** - Create a logging mail backend.
+
+**`make-null-mail-backend ()`** - Create a null mail backend that discards all messages.
+
+**`make-sendmail-mail-backend (&key (command /usr/sbin/sendmail))`** - Create a sendmail mail backend.
+
+**`make-smtp-mail-backend (&key (host localhost) (port 25) ssl username password)`** - Create an SMTP mail backend.
+
+**`send (to subject body &key from html-p headers)`** - Send an email.
+TO is a string or list of strings (recipients).
+SUBJECT is the email subject line.
+BODY is the email body.
+FROM overrides the default *from* address.
+HTML-P if true, the body is HTML content.
+HEADERS is an alist of additional email headers.
+
+### Variables
+
+**`*backend*`** *(variable)* - The currently active mail backend. Defaults to log backend.
+
+**`*from*`** *(variable)* - Default sender address for outgoing mail.
+
+**`*on-send*`** *(variable)* - Hook function called before sending. Receives (to subject body &key from html-p headers).
+Return NIL to abort the send.
+
+---
+
+## Profile - request profiling and performance measurement
+
+Package: `fluxion.profile`
+
+### Functions
+
+**`all-fields (username)`** - Return an alist of all profile field values for USERNAME.
+Keys are field names (without the profile. prefix).
+
+**`avatar-url (username &key (size *default-avatar-size*) (default identicon))`** - Return a Gravatar URL for USERNAME.
+Uses the user's email field if available, otherwise hashes the username.
+SIZE is the image size in pixels. DEFAULT is the fallback image type.
+
+**`define-field (name &key (type text) (visibility public) label validator)`** - Define a profile field that users can populate.
+TYPE is one of :text, :url, :date, :boolean, :integer.
+VISIBILITY is :public or :private.
+LABEL is a human-readable name (defaults to NAME).
+VALIDATOR is an optional function that receives a value and returns T if valid.
+
+**`define-panel (name &key (label name) (order 0) renderer)`** - Register a profile panel.
+NAME is a unique string identifier.
+LABEL is the human-readable title.
+ORDER controls display ordering (lower first).
+RENDERER is a function (username) -> HTML string.
+
+**`defined-fields ()`** - Return a list of all defined field definitions.
+
+**`display-name (username)`** - Return the display name for USERNAME.
+Falls back to the username itself if no display name is set.
+
+**`field-definition (name)`** - Return the field-def for NAME, or NIL.
+
+**`get (username field-name)`** - Get the value of a profile field for USERNAME.
+
+**`panel-definition (name)`** - Return the panel-def for NAME, or NIL.
+
+**`panels ()`** - Return all registered panel definitions, sorted by order.
+
+**`public-fields (username)`** - Return an alist of public profile fields for USERNAME.
+Only includes fields that have a definition with :public visibility.
+
+**`remove (username field-name)`** - Remove a profile field value for USERNAME.
+
+**`set (username field-name value)`** - Set a profile field for USERNAME. Validates if a validator is defined.
+
+**`set-display-name (username name)`** - Set the display name for USERNAME.
+
+**`undefine-field (name)`** - Remove a profile field definition.
+
+**`undefine-panel (name)`** - Remove a profile panel definition.
+
+### Variables
+
+**`*default-avatar-size*`** *(variable)* - Default avatar size in pixels.
+
+---
+
+## Migrate - database schema migrations with version tracking
+
+Package: `fluxion.migrate`
+
+### Macros
+
+**`define-migration (module version &key up down (description ))`** *(macro)* - Define a migration for MODULE at VERSION.
+UP is a function to apply the migration.
+DOWN is an optional function to reverse it.
+
+### Functions
+
+**`clear-migrations (&optional module)`** - Clear registered migrations. If MODULE is given, clear only that module.
+
+**`current-version (module)`** - Return the highest applied migration version for MODULE, or 0.
+
+**`history (module)`** - Return the migration history for MODULE as an alist of rows.
+
+**`migrate (module &key (to nil))`** - Run all pending migrations for MODULE in version order.
+If TO is specified, only run up to and including that version.
+Returns the number of migrations applied.
+
+**`migrations-for (module)`** - Return the list of registered migrations for MODULE, sorted by version.
+
+**`pending (module)`** - Return a list of migration structs that have not yet been applied.
+
+**`rollback (module &key (steps 1))`** - Roll back the last STEPS applied migrations for MODULE.
+Returns the number of migrations rolled back.
+
+**`rollback-to (module target-version)`** - Roll back all migrations for MODULE above TARGET-VERSION.
+Returns the number of migrations rolled back.
+
+**`setup ()`** - Create the migrations tracking table. Idempotent.
+
+---
+
+## Client Runtime (JavaScript)
+
+Package: `fluxion.js` (served at `/static/fluxion.js`)
+
+These functions are available globally in the browser after loading the Fluxion client runtime.
+
+### Functions
+
+**`fluxionOnNavigate(callback)`** - Register a CALLBACK to be invoked after SPA content navigation.
+
+**`fluxionNavigated(container)`** - Notify Fluxion that SPA navigation has occurred on CONTAINER.
+
+**`fluxionGetCsrfToken()`** - Read the CSRF token from the meta tag in the page head.
+
+**`fluxionGetSignal(name)`**
+
+**`fluxionSetSignal(name value)`**
+
+**`fluxionGetAllSignals()`**
+
+**`fluxionPost(url &optional body callback retried)`** - Send a POST request to URL with optional JSON BODY.
+
+**`fluxionCollectParams(el)`** - Collect data-param-* attributes from EL into an object.
+
+**`fluxionMergeBody(el)`** - Build the POST body: signals merged with element data-param-* attributes.
+
+**`fluxionBindActions(&optional root)`** - Scan for data-on-* attributes and bind event listeners.
+
+### Data Attributes
+
+- **`data-on-click`** - URL to POST when element is clicked
+- **`data-on-submit`** - URL to POST when form is submitted
+- **`data-on-change`** - URL to POST when input value changes
+- **`data-on-input`** - URL to POST on each input keystroke
+- **`data-on-keydown`** - URL to POST on keydown (filters by data-key)
+- **`data-param-*`** - Parameters collected and sent with the POST body
+- **`data-bind`** - Two-way signal binding for input elements
+- **`data-text`** - One-way text binding from signal to element content
+- **`data-confirm`** - Confirmation prompt before executing action
+
+### Signals
+
+Signals are client-side reactive state that persist across morphs and are automatically included in POST request bodies.
 
 ---

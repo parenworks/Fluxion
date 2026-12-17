@@ -1,5 +1,6 @@
 # Compiled JS output (generated from Parenscript)
 static/fluxion.js
+.vorg.db*
 
 # SBCL / implementation artifacts
 *.fasl
