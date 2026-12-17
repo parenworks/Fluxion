@@ -1,6 +1,13 @@
 ;;;; -*- encoding:utf-8 -*-
 ;;;; Fluxion - Live server-rendered interfaces for Common Lisp
 
+(defsystem "fluxion/lattice"
+  :description "Standalone reactive cells, transactions and propagators."
+  :depends-on ("bordeaux-threads")
+  :serial t
+  :components ((:file "src/lattice-package")
+               (:file "src/cells")))
+
 (defsystem "fluxion"
   :name "fluxion"
   :version "1.0.0"
@@ -8,7 +15,8 @@
   :licence "MIT"
   :description "A Common Lisp framework for live, server-driven reactive web interfaces built around CLOS."
   :in-order-to ((test-op (test-op "fluxion/tests")))
-  :depends-on ("alexandria"
+  :depends-on ("fluxion/lattice"
+               "alexandria"
                "spinneret"
                "clack"
                "quri"
@@ -31,7 +39,6 @@
      (:file "events")
      (:file "signals")
      (:file "components")
-     (:file "cells")
      (:file "render")
      (:file "validation")
      (:file "conditions")
@@ -63,6 +70,7 @@
      (:file "test-cells")
      (:file "test-computed")
      (:file "test-transactions")
+     (:file "test-reference-graphs")
      (:file "test-thread-safety")
      (:file "test-session-reaper")
      (:file "test-propagators")

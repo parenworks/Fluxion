@@ -11,8 +11,10 @@ cell's equality predicate. Ordinary observers must not see a join of a
 new value on one path and a stale value on another. The final value alone
 is not sufficient evidence: count evaluations and record notifications.
 
-This is the contract for batched writes. The compatibility behaviour of
-unbatched writes is synchronous and can expose intermediate values.
+This applies to explicit batches and, on the integration branch, individual
+source writes by default. Dynamic binding of
+=fluxion.cells:*implicit-transactions*= to NIL restores immediate delivery
+outside explicit batches for migration. That mode can expose mixed values.
 See [[file:ARCHITECTURE.org][Fluxion architecture]] for the boundary with storage and delivery.
 
 * Vocabulary
@@ -30,8 +32,8 @@ See [[file:ARCHITECTURE.org][Fluxion architecture]] for the boundary with storag
 
 For =x -> y=, y depends on x. The height of a source is zero. A computed
 cell has height one plus the maximum height of its inputs (zero for an
-empty input set before adding one). Height is an ordering hint: a change
-of branch can change the edges while evaluation is in progress.
+empty input set before adding one). Height is diagnostic metadata, not
+a scheduling requirement: branch selection can change the graph.
 
 * The diamond problem
 
@@ -63,16 +65,16 @@ to its watcher. Registering the left branch last must not change the
 result. For a multi-source update, permuting independent writes must not
 change the settled values.
 
-* Baseline algorithm
+* Settlement algorithm
 
-The corrected scheduler at =337b22e= is the reference implementation
-for integration. Its implementation lives in [[file:src/cells.lisp][cells.lisp]].
+The corrected scheduler at =337b22e= is the comparison baseline. The
+integration scheduler in [[file:src/cells.lisp][cells.lisp]] no longer sorts by height.
 
 1. Write accepted source changes immediately. Nested transactions join the
    outer transaction. Reads of derived values in the body may still be old.
 2. Mark direct dependants dirty and transitive dependants for checking.
    A cell may be promoted from check to dirty; scheduling is deduplicated.
-3. Visit affected cells by height. Settle pending dependencies before use.
+3. Visit affected cells in discovery order. Settle pending dependencies before use.
    During evaluation a newly read pending input settles on demand, even
    when its height exceeds the previous height of the reader.
 4. Rewire conditional dependencies. Propagate actual changes; when an
@@ -143,7 +145,8 @@ thread isolation and one patch per connected component/mode.
 
 | Strategy | Main advantage | Cost to measure |
 |----------+--------------------------------------+------------------------------------|
-| Current hybrid | Correct dynamic joins and eager caches | Marking and sorting all descendants |
+| Baseline hybrid | Correct dynamic joins and eager caches | Marking and sorting descendants |
+| Discovery order | Resolve pending reads without sorting | Marking and recursive read depth |
 | Versioned pull | Skip unused subgraphs | Validation on reads and retained edges |
 | Phased effects | Separate settlement and publication | Scheduling and feedback latency |
 
@@ -153,10 +156,40 @@ latency and throughput. Separate construction from steady-state update
 cost. A full recomputation is a correctness oracle, not a competitive
 implementation of another framework.
 
+** Local comparison: SBCL 2.6.11 on Linux x86-64
+
+[[file:tools/benchmark-lattice.lisp][The benchmark]] builds each graph once, warms it with 1,000 updates and
+times 51 batches of 1,000 updates. Values are microseconds per update
+computed from batch times, not individual-request percentiles. Two runs
+per scheduler, ordered sorted, discovery, discovery, sorted. Both used
+the integrated code with only the queue ordering changed.
+
+| Shape | Sorted medians | Discovery medians | Sorted p95 | Discovery p95 |
+|-------+----------------+-------------------+------------+---------------|
+| 128-step chain | 23, 23 | 22, 21 | 25, 25 | 36, 22 |
+| 128 watched leaves | 31, 31 | 30, 29 | 34, 32 | 33, 31 |
+| 128 unequal diamonds | 94, 95 | 82, 82 | 97, 99 | 84, 86 |
+| 128 pruned leaves | 14, 14 | 12, 12 | 15, 15 | 13, 13 |
+
+The new order removes a comparison sort. It did not materially reduce
+allocation. The chain's noisy p95 warrants a longer run before any latency
+guarantee. The diamond workload performed 384 computed evaluations and
+128 notifications per update in both variants. The pruned case counts
+only downstream leaves, excluding the parity check itself.
+
+To reproduce the sorted variant, in a disposable copy replace the
+=nreverse= of the detached work queue in =tx-flush= with
+=(stable-sort (shiftf (tx-queue tx) nil) #'< :key #'cell-height)=.
+Keep the other code and test inputs unchanged.
+
+[[file:tests/test-reference-graphs.lisp][Reference graphs]] use four sources and 28 derived nodes per seed.
+The normal suite checks seeds 1 through 1,000 with 12 updates each.
+An extended run checked seeds 1,001 through 10,000 with 20 updates each.
+All 192,000 updates matched the independent evaluator. This is sampled
+evidence for acyclic graphs, not a proof for arbitrary constraint networks.
+
 ** Proposed evolution, not baseline guarantees
 
-- Make single writes use an implicit batch only after testing programs
-  that rely on immediate propagation. Keep a compatibility path.
 - Distinguish verified epoch from value version. A check need not imply
   a change. Logical time orders reactive work; it is not durable history.
 - Give effects an explicit owner and disposal operation. Run effects

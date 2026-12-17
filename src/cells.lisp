@@ -65,8 +65,8 @@ Returns them in the order they were collected."
 ;;; causes D to see an inconsistent intermediate state (glitch) because B
 ;;; fires before C has updated.
 ;;;
-;;; Mark the affected graph before flushing. Height orders the usual case;
-;;; a thunk that switches branches also settles newly read inputs on demand.
+;;; Mark the affected graph before flushing. Visit in discovery order;
+;;; each read settles pending inputs, including newly selected branches.
 ;;; Watchers observe settled values. Feedback writes start another round.
 
 ;;; -------------------------------------------------------
@@ -97,6 +97,10 @@ PROPAGATION-LIMIT-EXCEEDED.  Set to NIL to disable the cap (not recommended).")
 (defvar *transaction* nil
   "When non-nil, a transaction is active and notifications are deferred.
 Bound to a transaction struct by WITH-TRANSACTION.")
+
+(defvar *implicit-transactions* t
+  "When true, a single source write settles the graph before notifying watchers.
+Bind to NIL for the legacy immediate, possibly glitching propagation order.")
 
 (defstruct tx
   (queue nil)
@@ -135,7 +139,7 @@ Thread-safe: the outermost transaction holds the cell graph lock."
   (:documentation "Equality function used to detect value changes (default #'equal). The cell only notifies watchers when the new value differs by this test."))
 
 (defgeneric cell-height (cell)
-  (:documentation "Topological height of the cell. 0 for base cells, max(dependency heights) + 1 for computed cells. Used for transaction ordering."))
+  (:documentation "Graph height for inspection: 0 for base cells, max(dependency heights) + 1 for computed cells."))
 
 (defclass cell ()
   ((value    :initarg :value
@@ -197,7 +201,10 @@ Thread-safe: acquires the cell graph lock."
     (let ((old-value (slot-value cell 'value)))
       (unless (funcall (cell-test cell) old-value new-value)
         (setf (slot-value cell 'value) new-value)
-        (notify-watchers cell new-value old-value))))
+        (when (cell-watchers cell)
+          (if (and *implicit-transactions* (not *transaction*))
+              (with-transaction (notify-watchers cell new-value old-value))
+              (notify-watchers cell new-value old-value))))))
   new-value)
 
 ;;; -------------------------------------------------------
@@ -257,9 +264,8 @@ Thread-safe: acquires the cell graph lock."
 ;;; Component integration
 ;;; -------------------------------------------------------
 
-(defun patch-connected (component mode)
-  (fluxion.components:mark-dirty component)
-  (collect-events (fluxion.components:patch-component component :mode mode)))
+(defgeneric patch-connected (component mode)
+  (:documentation "Render a connected target. The web system supplies the component method."))
 
 (defun connect (cell component &key (mode "morph"))
   "Connect CELL to COMPONENT so that changes auto-patch.
@@ -309,7 +315,7 @@ other cells to produce a value. Dependencies are tracked automatically."
 (defun recompute (computed)
   "Recalculate COMPUTED's value by running its thunk.
 Discovers dependencies via *tracking-reads* and rewires watchers.
-Updates height to max(dep heights) + 1 for topological ordering."
+Updates height to max(dep heights) + 1 for graph inspection."
   (let* ((*tracking-reads* (list nil))
          (new-value (funcall (computed-thunk computed)))
          (new-deps (car *tracking-reads*))
@@ -519,9 +525,10 @@ Wraps output writes in a transaction to prevent glitches."
       (error 'propagation-limit-exceeded :rounds round
              :remaining (+ (length (tx-queue tx)) (length (tx-propagators tx))
                            (length (tx-observers tx)))))
-    (let ((queue (shiftf (tx-queue tx) nil)))
-      (dolist (cell (stable-sort queue #'< :key #'cell-height))
-        (tx-settle tx cell)))
+    ;; Heights can be stale after a branch switch. TX-SETTLE already
+    ;; enforces dependency order, so no global comparison sort is needed.
+    (dolist (cell (nreverse (shiftf (tx-queue tx) nil)))
+      (tx-settle tx cell))
     (dolist (p (nreverse (shiftf (tx-propagators tx) nil)))
       (when (propagator-installed-watchers p)
         (fire-propagator p)))

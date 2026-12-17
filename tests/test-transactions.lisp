@@ -35,8 +35,8 @@
 ;;; Diamond glitch - the core test
 ;;; -------------------------------------------------------
 
-(test diamond-glitch-without-transaction
-  "Without a transaction, D sees a glitch (recomputes twice)."
+(test diamond-single-write-and-legacy-mode
+  "A single write settles a diamond unless immediate delivery is requested."
   (let* ((log nil)
          (a (fluxion.cells:make-cell 1 :name "A"))
          (b (fluxion.cells:make-computed
@@ -54,8 +54,12 @@
         (declare (ignore ov))
         (push nv log)))
     (setf (fluxion.cells:cell-value a) 2)
-    ;; D fires more than once - the glitch
-    (is (> (length log) 1))
+    (is (equal '((20 102)) log))
+    (let ((fluxion.cells:*implicit-transactions* nil))
+      (setf log nil)
+      (setf (fluxion.cells:cell-value a) 1)
+      (is (> (length log) 1)))
+    (setf (fluxion.cells:cell-value a) 2)
     ;; Final value is correct
     (is (equal '(20 102) (fluxion.cells:cell-value d)))))
 

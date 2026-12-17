@@ -311,6 +311,10 @@ Re-renders the component and targets its DOM selector.
 If the rendered HTML is identical to the cached version and FORCE
 is NIL, returns an empty list (no patch sent)."))
 
+(defmethod fluxion.cells::patch-connected ((target component) mode)
+  (mark-dirty target)
+  (fluxion.cells:collect-events (patch-component target :mode mode)))
+
 (defmethod patch-component ((component component) &key (mode "morph") force)
   (let ((new-html (render component)))
     (cond

@@ -73,48 +73,6 @@
    #:component-root
    #:find-child))
 
-(defpackage #:fluxion.cells
-  (:use #:cl)
-  (:nicknames #:fluxion.lattice)
-  (:export
-   #:cell
-   #:make-cell
-   #:cell-value
-   #:cell-name
-   #:cell-watchers
-   #:cell-test
-   #:watch
-   #:unwatch
-   #:connect
-   #:disconnect
-   #:*pending-events*
-   #:collect-event
-   #:collect-events
-   #:drain-pending-events
-   #:computed-cell
-   #:make-computed
-   #:recompute
-   #:computed-dependencies
-   #:propagator
-   #:make-propagator
-   #:fire-propagator
-   #:remove-propagator
-   #:propagator-name
-   #:propagator-inputs
-   #:propagator-outputs
-   #:with-transaction
-   #:cell-height
-   #:cell-watcher
-   #:make-cell-watcher
-   #:*cell-lock*
-   #:with-cell-lock
-   ;; Convergence safety
-   #:propagation-limit-exceeded
-   #:propagation-limit-rounds
-   #:propagation-limit-remaining
-   #:*max-propagation-rounds*
-   #:rational-too-large-p))
-
 (defpackage #:fluxion.render
   (:use #:cl #:fluxion.components)
   (:export
