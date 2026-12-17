@@ -1,0 +1,174 @@
+#+title: Fluxion architecture
+#+subtitle: Boundaries between reactive state, web delivery and persistence
+#+options: toc:2 num:nil
+
+* Scope and status
+
+Fluxion is a server-rendered Common Lisp web framework. An application
+describes state and relationships between values. Fluxion schedules updates,
+renders CLOS components and sends HTML changes to browsers. The browser
+runtime handles events and DOM updates; it does not maintain a second copy
+of the server's dependency graph.
+
+This document is the integration design for =337b22e= (reactive baseline)
+and =c4f9458= (database line). "Contract" describes behaviour to preserve.
+"Proposed" means a design choice to evaluate, not an available API. The
+reactive specification is [[file:LATTICE.org][Lattice]]. See [[file:fluxion.asd][the ASDF definitions]] for exact
+dependencies, [[file:GUIDE.md][the guide]] for recipes and [[file:API.md][the API reference]] for signatures.
+
+* Module boundaries
+
+** Contract: load only the services an application selects
+
+The arrow means "depends on". The core web application must start without
+opening a database or loading either database driver.
+
+#+begin_example
+  fluxion/client  -->  fluxion               (web, components, Lattice)
+  fluxion/session-db --> fluxion + fluxion/db
+  fluxion/auth    -->  fluxion + fluxion/user --> fluxion/db
+  fluxion/db-pg     --+
+                       +--> fluxion/rdb --> fluxion/db
+  fluxion/db-sqlite --+
+#+end_example
+
+| System (prefix fluxion/) | Owns | Does not own |
+|--------------------------+-------------------------------------+---------------------------|
+| client | Parenscript build, events, DOM morphs | Business rules |
+| db | Backend protocol, query DSL, models | Browser state |
+| rdb | Relational operations | Application-specific SQL |
+| db-sqlite, db-pg | Driver and SQL dialect | UI scheduling |
+| migrate | Schema version transitions | Application startup policy |
+| session-db | Persistent session adapter | Component instances, queues |
+| user, auth, ban, profile | Optional application services | The cell graph |
+| rate, cache, hooks | Limits, cached values, callbacks | Authoritative durable facts |
+| api, config, log, mail | Opt-in application infrastructure | Reactive correctness |
+
+ASDF systems are load units, not Lisp packages. For example =fluxion/db=
+provides =fluxion.db= and related packages. Keep the =fluxion= umbrella and
+its =fx= nickname compatible. Do not re-export the DB transaction macro over
+the cell transaction macro. Always qualify both when a file uses both.
+
+** Proposed: independently loadable Lattice
+
+Extract the web-specific bridge (=connect= and patch collection) from the
+graph scheduler before offering =fluxion/lattice= as a public system. It
+must load without a web server, database, browser build or application
+configuration. Keep the current package symbols identical across load orders.
+An optional aggregate system should not choose a database for its caller.
+
+* Request and rendering lifecycle
+
+#+begin_example
+  initial GET --> middleware --> router --> session component factories
+                                            |
+                                            v
+                                      server-rendered HTML
+                                            |
+  browser action --> decode --> handle-action --> application updates
+                                            |
+                                       settle Lattice
+                                            |
+                                 component patches / explicit events
+                                            |
+                               SSE response or session event queue
+                                            |
+                                      browser DOM morph
+#+end_example
+
+1. Construct an app with =fluxion.server:make-fluxion-app=. Register
+   factories for per-session components. Use global instances only when
+   sharing is deliberate. Configure routes and middleware before =start=.
+2. Use stable, unique component IDs. A factory creates a component, not a
+   durable record. Mount, connection and unmount callbacks are distinct:
+   a stream may connect repeatedly during one component lifetime.
+3. An action receives its component and a parameter alist. A browser event
+   is a discrete occurrence, even if the payload repeats. Use a cell for a
+   current value, not for retaining every occurrence.
+4. Batch related cell writes. A render is a read-only projection; do not
+   query a remote service, commit a record or modify cells in a render.
+   A patch targets the component's selector. Do not assume that an HTTP
+   response means a browser has applied a patch.
+5. Clean up timers, watches and callbacks when their owner goes away.
+   A live stream, thread, closure or browser connection cannot be restored
+   from a database row. Rebuild runtime state from durable data.
+
+** Compatibility decision: action parameters
+
+CLoak and Switchyard use keyword alists, e.g. =(assoc :page params)=.
+Strata uses string keys, e.g. =(assoc "display_name" params :test #'string=)=.
+Changing the default globally can break an action even when the page loads.
+Keep the original keyword contract for existing callers. Make the string
+contract explicit for applications that need it. Parsing belongs at the
+request boundary, not in each component. Test a real action with data,
+not just GET / or a component that ignores its parameters.
+
+** Session ownership
+
+An application owns the session table; a session owns the component tree
+and event queue. Memory remains the default. The optional store protocol
+is =store-setup=, =store-session=, =load-session=, =load-all-sessions=,
+=delete-session= and =gc-sessions=. The existence of an adapter alone does
+not imply automatic restart recovery. Verify lifecycle wiring separately
+from serialisation. The clock for expiry is not the reactive epoch.
+
+* Durable changes versus reactive changes
+
+** Contract: publish only committed data
+
+| Boundary | Success | On failure |
+|----------+-----------------------------------+---------------------------------------|
+| fluxion.db:with-transaction | Backend commit | Backend rollback on error |
+| fluxion.cells:with-transaction | Settle affected graph and notify | No rollback of in-memory writes |
+| Browser delivery | Apply a patch to the DOM | Re-read authoritative state |
+
+Do not hold the graph lock across database or network I/O. A database
+commit and a graph flush are not one atomic transaction. A simple command
+that owns its outer DB transaction can use this pattern:
+
+#+begin_src lisp
+(let ((snapshot (fluxion.db:with-transaction ()
+                  (save-and-read-project project-id changes))))
+  ;; Only reached after successful return from the outer transaction.
+  (fluxion.cells:with-transaction
+    (setf (fluxion.cells:cell-value project-cell) snapshot)))
+#+end_src
+
+=save-and-read-project= is application code. For nested commands, schedule
+publication at the outer commit, not at the end of an inner savepoint.
+If publication fails after commit, retry the projection from the database;
+do not blindly repeat the command. For crash recovery use a durable outbox
+written with the business data and an idempotent consumer. An in-memory
+callback cannot provide durable delivery. Where several writers can finish
+out of order, compare durable revisions before replacing a newer projection.
+
+* Concurrency and lifetime
+
+The baseline scheduler serialises graph changes with a recursive lock.
+An HTTP request, a reactive update and a database transaction have different
+lifetimes. Never infer that they share a lock or a thread.
+
+Proposed scaling model: one graph per independent reactive domain, normally
+a session, plus explicitly shared application graphs. Transfer immutable
+snapshots or messages across domains. Do not take two graph locks in
+arbitrary order. Test throughput with independent sessions as well as a
+shared hot graph before changing defaults.
+
+* Compatibility and release gates
+
+| Gate | Evidence required |
+|------+-------------------------------------------------------------------|
+| Core | Fresh Lisp image, reactive specification, real HTTP and SSE |
+| Optional systems | SQLite contracts and a disposable PostgreSQL cluster |
+| Browser | Submit an action, verify DOM content and subsequent interaction |
+| CLoak | Core suite, web component, real login page and runtime asset |
+| Switchyard | Core suite, cockpit component and parameter shape |
+| Observatory | Dashboard render and HTTP response |
+| Sleevenotes | Start with address/debug options and render home page |
+| Strata | Extended systems, string parameters, component render and patch |
+
+Use isolated fixtures, never a running application's data. Record the
+revisions, runtime, failures and skips. A component check is not a full
+application test. Release decisions require explicit review of gaps and
+observable behaviour changes. No comparison with another framework is
+valid without equivalent workloads, server settings and hardware.

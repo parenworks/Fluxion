@@ -1,0 +1,168 @@
+#+title: Lattice
+#+subtitle: Reactive semantics and correctness criteria for Fluxion
+#+options: toc:2 num:nil
+
+* What constitutes a correct update?
+
+For a finite acyclic graph of pure deterministic computations, after a
+successful outer transaction, every reachable computed value must agree
+with a fresh evaluation from the final source values, subject to each
+cell's equality predicate. Ordinary observers must not see a join of a
+new value on one path and a stale value on another. The final value alone
+is not sufficient evidence: count evaluations and record notifications.
+
+This is the contract for batched writes. The compatibility behaviour of
+unbatched writes is synchronous and can expose intermediate values.
+See [[file:ARCHITECTURE.org][Fluxion architecture]] for the boundary with storage and delivery.
+
+* Vocabulary
+
+| Primitive | Meaning |
+|-----------+--------------------------------------------------------------|
+| Source cell | Mutable current value; equality suppresses redundant changes |
+| Computed cell | Cached value derived by a pure, zero-argument thunk |
+| Dependency | A cell read on the last successful evaluation of the thunk |
+| Watcher | Callback receiving the new value and the previous value |
+| Propagator | Constraint consuming input cells and writing one or more outputs |
+| Connection | A cell-to-component subscription producing an HTML patch |
+| Round | One settlement pass, possibly followed by feedback writes |
+| Epoch | Proposed identifier of one outer update, not a database revision |
+
+For =x -> y=, y depends on x. The height of a source is zero. A computed
+cell has height one plus the maximum height of its inputs (zero for an
+empty input set before adding one). Height is an ordering hint: a change
+of branch can change the edges while evaluation is in progress.
+
+* The diamond problem
+
+#+begin_example
+   Equal paths           Unequal paths          Direct and indirect
+        A                     A                         A
+       / \                   / \                        |\
+      B   C                 B   C                       | B
+      |   |                 |   |                       | |
+      D   E                 |   D                       | C
+       \ /                   \ /                        |/
+        F                     F                         F
+#+end_example
+
+The first graph is [[https://github.com/parenworks/Fluxion/issues/1][issue #1]]. The original queue happened to handle it.
+In the other two graphs, sorting only the initially ready work is
+insufficient. F may already be scheduled before the last input is queued.
+
+For the middle graph, let B = 2A, C = A + 1, D = 10C and F = B + D.
+
+| Transition | A | B | C | D | F |
+|------------+---+---+---+----+----|
+| Initially | 1 | 2 | 2 | 20 | 22 |
+| Forbidden mixed observation | 2 | 4 | 3 | 20 | 24 |
+| Settled | 2 | 4 | 3 | 30 | 34 |
+
+One outer update should compute F once and deliver exactly =(34 22)=
+to its watcher. Registering the left branch last must not change the
+result. For a multi-source update, permuting independent writes must not
+change the settled values.
+
+* Baseline algorithm
+
+The corrected scheduler at =337b22e= is the reference implementation
+for integration. Its implementation lives in [[file:src/cells.lisp][cells.lisp]].
+
+1. Write accepted source changes immediately. Nested transactions join the
+   outer transaction. Reads of derived values in the body may still be old.
+2. Mark direct dependants dirty and transitive dependants for checking.
+   A cell may be promoted from check to dirty; scheduling is deduplicated.
+3. Visit affected cells by height. Settle pending dependencies before use.
+   During evaluation a newly read pending input settles on demand, even
+   when its height exceeds the previous height of the reader.
+4. Rewire conditional dependencies. Propagate actual changes; when an
+   intermediate result compares equal, do not rerun consumers solely
+   because of that path. Maintain heights even if a value did not change.
+5. Batch propagators by identity. Process their outputs before ordinary
+   notification. Feedback may require further rounds. Computed thunks
+   must not implement feedback by writing to their own inputs.
+6. Capture callback arguments before invoking the first observer. A net
+   change delivers =(new old)=, retaining the original pre-batch value,
+   including NIL. A net-zero change delivers nothing. A disconnected
+   watcher must not receive a pending callback.
+7. Coalesce connected updates by component and patch mode. Render after
+   feedback settles. Explicit events returned by an action are a separate
+   delivery path, not automatically deduplicated by the cell scheduler.
+
+** Guarantees and limits
+
+- A pure acyclic join runs at most once per settlement round, not once
+  per incoming edge. A multi-round constraint network is a different case.
+- A watcher may write another value. That schedules feedback; it does not
+  retroactively change the arguments of callbacks already queued. Do not
+  rely on ordering between independent callbacks or treat arbitrary
+  callback reads as a frozen database snapshot.
+- Use immutable values or replace a mutable value with a fresh one.
+  In-place changes made without the setter cannot be observed reliably.
+- A computed dependency on itself is an error, not a numerical solver.
+  Use explicit propagators for constraints and choose an appropriate
+  equality predicate for the domain. Approximate equality is a policy
+  choice, not an automatic transformation of exact numbers.
+- The round cap signals =propagation-limit-exceeded= for runaway feedback.
+  A long acyclic chain is not a feedback loop. A cap does not guarantee
+  that an arbitrary numerical algorithm converges or uses bounded memory.
+- Batching does not roll back source writes. An error or non-local exit
+  can leave changed inputs without a completed flush. Validate first;
+  reconstruct from authoritative state if settlement fails. Do not emit
+  durable side effects from a computation.
+
+* Example: one dependency, two writes
+
+#+begin_src lisp
+(let* ((price (fluxion.cells:make-cell 5))
+       (count (fluxion.cells:make-cell 2))
+       (total (fluxion.cells:make-computed
+               (lambda () (* (fluxion.cells:cell-value price)
+                             (fluxion.cells:cell-value count)))))
+       (changes nil))
+  (fluxion.cells:watch total (lambda (new old) (push (list new old) changes)))
+  (fluxion.cells:with-transaction
+    (setf (fluxion.cells:cell-value count) 3)
+    (setf (fluxion.cells:cell-value price) 7))
+  (assert (equal changes '((21 10)))))
+#+end_src
+
+* Evaluation plan
+
+** Semantic tests
+
+Compare incremental updates against a separately evaluated, topologically
+ordered reference model. Generate reproducible graphs with fan-out,
+fan-in, short edges, dynamic selectors and multiple changed sources.
+Record the seed and update number on failure. Assert observations as well
+as final values. Test constant branches, net-zero writes, nested batches,
+NIL, explicit feedback, bounded divergence, multiple observers, cleanup,
+thread isolation and one patch per connected component/mode.
+
+** Alternatives and acceptance criteria
+
+| Strategy | Main advantage | Cost to measure |
+|----------+--------------------------------------+------------------------------------|
+| Current hybrid | Correct dynamic joins and eager caches | Marking and sorting all descendants |
+| Versioned pull | Skip unused subgraphs | Validation on reads and retained edges |
+| Phased effects | Separate settlement and publication | Scheduling and feedback latency |
+
+Use the same graph shapes, source sequence, observation rate and equality
+semantics. Measure evaluation counts, allocations, elapsed time, tail
+latency and throughput. Separate construction from steady-state update
+cost. A full recomputation is a correctness oracle, not a competitive
+implementation of another framework.
+
+** Proposed evolution, not baseline guarantees
+
+- Make single writes use an implicit batch only after testing programs
+  that rely on immediate propagation. Keep a compatibility path.
+- Distinguish verified epoch from value version. A check need not imply
+  a change. Logical time orders reactive work; it is not durable history.
+- Give effects an explicit owner and disposal operation. Run effects
+  after pure settlement. Treat repeated events independently of equality.
+- Isolate independent graphs. Make cross-graph dependencies explicit,
+  not hidden lock acquisitions. When multiple constraints can write the
+  same source, define a conflict policy before promising determinism.
+- Evaluate strongly connected components only for actual constraint
+  cycles. Do not pay that cost on every acyclic web request without data.
