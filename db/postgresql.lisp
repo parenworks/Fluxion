@@ -446,7 +446,7 @@ or (:expr \"sql-string\") to inline SQL verbatim (e.g. a function call)."
 
 (defmethod db:%execute-transaction ((backend postgresql-backend) thunk)
   (with-pg-conn backend
-    (pomo:with-transaction ()
+    (pomo:with-logical-transaction ()
       (funcall thunk))))
 
 ;;; -------------------------------------------------------

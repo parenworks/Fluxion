@@ -30,8 +30,9 @@
   "Clean up and disconnect the PostgreSQL test database."
   (when db:*backend*
     (unwind-protect
-         (when (db:collection-exists-p "test_items")
-           (db:drop "test_items"))
+         (dolist (name '("test_items" "test_users"))
+           (when (db:collection-exists-p name)
+             (db:drop name)))
       (db:disconnect db:*backend*))))
 
 (defmacro with-pg-test-db (&body body)
@@ -311,6 +312,21 @@
 ;;; -------------------------------------------------------
 ;;; Data model tests against PostgreSQL
 ;;; -------------------------------------------------------
+
+(test pg-publication-requires-outer-commit
+  (with-pg-test-db
+    (create-test-collection)
+    (let ((seen nil))
+      (flet ((save ()
+               (db:with-transaction ()
+                 (db:insert "test_items" '(("name" . "nested")))
+                 (db:after-commit
+                  (lambda () (push (db:count "test_items" (db:query :all)) seen))))))
+        (signals error (db:with-transaction () (save) (error "Rollback outer")))
+        (is (null seen))
+        (is (zerop (db:count "test_items" (db:query :all))))
+        (db:with-transaction () (save) (is (null seen)))
+        (is (equal '(1) seen))))))
 
 (test pg-model-roundtrip
   "Data model roundtrip on PostgreSQL"

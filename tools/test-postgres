@@ -14,4 +14,10 @@ if (( $# == 0 )); then
     --eval '(push (truename "./") asdf:*central-registry*)'
 fi
 "$@" --eval '(asdf:test-system "fluxion/db-pg-tests")'
+if [[ -n ${STRATA:-} ]]; then
+  createdb -h /tmp -U postgres -p 55432 strata_test
+  mkdir /tmp/strata
+  git -C "$STRATA" archive HEAD | tar -xf - -C /tmp/strata
+  "$@" --load tools/strata-database.lisp </dev/null
+fi
 SCRIPT

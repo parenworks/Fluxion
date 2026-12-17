@@ -282,7 +282,11 @@ the backend lock. Errors propagate after commit; delivery is not durable."
          (hooks (list backend)))
     (multiple-value-prog1
         (let ((*commit-hooks* hooks))
-          (%execute-transaction backend thunk))
+          (%execute-transaction backend
+            (lambda ()
+              ;; A backend may retry the body. Never publish a failed attempt.
+              (setf (cdr hooks) nil)
+              (funcall thunk))))
       ;; Where a driver supports nested transactions, a successful inner
       ;; transaction still cannot publish until the outer transaction commits.
       (if (and *commit-hooks* (eq backend (car *commit-hooks*)))
