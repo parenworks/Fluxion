@@ -11,6 +11,7 @@
   :depends-on ("alexandria"
                "spinneret"
                "clack"
+               "quri"
                "lack"
                "cl-json"
                "babel"
@@ -258,6 +259,9 @@
 
 (defsystem "fluxion/db-tests"
   :description "Test suite for the Fluxion database and extension layers."
+  :perform (test-op (op system)
+             (unless (uiop:symbol-call :fluxion.db.tests :run-db-tests)
+               (error "Fluxion database regression suite failed.")))
   :depends-on ("fluxion/db" "fluxion/rdb" "fluxion/db-sqlite"
                "fluxion/session-db" "fluxion/user" "fluxion/auth"
                "fluxion/ban" "fluxion/rate"
@@ -292,6 +296,9 @@
 
 (defsystem "fluxion/db-pg-tests"
   :description "PostgreSQL contract tests for the Fluxion database layer."
+  :perform (test-op (op system)
+             (unless (uiop:symbol-call :fiveam :run! :db-pg-suite)
+               (error "Fluxion PostgreSQL regression suite failed.")))
   :depends-on ("fluxion/db-tests" "fluxion/db-pg" "fluxion/db-sqlite")
   :serial t
   :components

@@ -52,6 +52,22 @@
     (fluxion.server:store-setup store)
     (is (fluxion.db:collection-exists-p "fluxion_sessions"))))
 
+(test explicit-session-store-restart
+  (with-session-store
+    (let ((first (fluxion.server:make-fluxion-app :session-store store))
+          (second (fluxion.server:make-fluxion-app :session-store store))
+          (old (make-test-session :id "expired")))
+      (setf (fluxion.server:session-last-accessed-at old) 0)
+      (fluxion.session.db:persist-session first old)
+      (fluxion.session.db:persist-session first (make-test-session :id "active"))
+      (fluxion.server:register-component-factory second "widget"
+        (lambda () (make-instance 'fluxion.components:component :id "widget")))
+      (is (= 1 (fluxion.session.db:restore-sessions second)))
+      (let ((session (gethash "active" (fluxion.server:app-sessions second))))
+        (is (eq session (fluxion.components:component-session
+                         (fluxion.server:session-component session "widget")))))
+      (is (null (fluxion.server:load-session store "expired"))))))
+
 ;;; -------------------------------------------------------
 ;;; Store and load tests
 ;;; -------------------------------------------------------

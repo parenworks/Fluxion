@@ -354,6 +354,38 @@
         (error "Intentional error for rollback test")))
     (is (= 0 (db:count "test_items" (db:query :all))))))
 
+(test commit-before-publication
+  (with-test-db
+    (create-test-collection)
+    (let ((total (fluxion.cells:make-cell 0))
+          (seen nil))
+      (fluxion.cells:watch total (lambda (new old) (push (list old new) seen)))
+      (flet ((publish ()
+               (let ((count (db:count "test_items" (db:query :all))))
+                 (fluxion.cells:with-transaction
+                   (setf (fluxion.cells:cell-value total) count)))))
+        (signals error (db:after-commit #'publish))
+        (catch 'cancel
+          (db:with-transaction ()
+            (db:insert "test_items" '(("name" . "cancelled")))
+            (db:after-commit (lambda () (push :cancelled seen)))
+            (throw 'cancel nil)))
+        (is (null seen))
+        (is (equal '(a b)
+                   (multiple-value-list
+                    (db:with-transaction ()
+                      (db:insert "test_items" '(("name" . "committed")))
+                      (db:after-commit #'publish)
+                      (db:after-commit (lambda () (push :published seen)))
+                      (is (null seen))
+                      (values 'a 'b)))))
+        (is (equal '(:published (0 1)) seen))
+        (signals error
+          (db:with-transaction ()
+            (db:insert "test_items" '(("name" . "committed too")))
+            (db:after-commit (lambda () (error "Projection failed")))))
+        (is (= 2 (db:count "test_items" (db:query :all))))))))
+
 ;;; -------------------------------------------------------
 ;;; ID handling tests
 ;;; -------------------------------------------------------

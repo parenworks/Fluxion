@@ -273,14 +273,15 @@ pairs are applied.  Use this method where full-text search columns
       (funcall function row))))
 
 (defmethod db:%execute-transaction ((backend sqlite-backend) thunk)
-  (let ((handle (%handle backend)))
+  (let ((handle (%handle backend))
+        (committed nil))
     (sqlite:execute-non-query handle "BEGIN")
-    (handler-case
-        (prog1 (funcall thunk)
-          (sqlite:execute-non-query handle "COMMIT"))
-      (error (e)
-        (sqlite:execute-non-query handle "ROLLBACK")
-        (error e)))))
+    (unwind-protect
+         (multiple-value-prog1 (funcall thunk)
+           (sqlite:execute-non-query handle "COMMIT")
+           (setf committed t))
+      (unless committed
+        (sqlite:execute-non-query handle "ROLLBACK")))))
 
 ;;; -------------------------------------------------------
 ;;; Relational extension (fluxion.rdb) support

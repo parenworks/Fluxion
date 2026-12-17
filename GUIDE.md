@@ -995,6 +995,24 @@ The core framework's `make-rate-limiter` provides global rate limiting. `fluxion
 
 ---
 
+## Action parameters
+
+Existing applications get keyword alists by default. For literal field names
+(including underscores, as used in Strata), construct the application with
+`(fluxion.server:make-fluxion-app :parameter-keys :string)`. This applies to
+JSON objects, URL-encoded forms and component action query parameters.
+Use `assoc` with `:test #'string=` for the string contract. Body fields come
+before query fields; the first match wins. Do not mix the two conventions.
+
+## Publishing committed changes
+
+Inside `fluxion.db:with-transaction`, register a zero-argument function with
+`fluxion.db:after-commit` to update the UI after a successful database commit.
+Capture data inside the transaction, then use a cell transaction in the
+callback. Callbacks run in order, outside the backend transaction. An error
+stops subsequent callbacks but cannot reverse the commit. Re-read the data
+to recover. These callbacks are not a durable event queue.
+
 ## Session Persistence
 
 By default, sessions live in memory and are lost on restart. For production, use `fluxion/session-db` to persist sessions to the database.
@@ -1007,11 +1025,16 @@ By default, sessions live in memory and are lost on restart. For production, use
   (fluxion.db:connect backend)
   (fluxion.server:store-setup store)
   (let ((app (fluxion.server:make-fluxion-app :session-store store)))
-    ;; On startup, restore sessions from the database
-    (fluxion.session.db:restore-sessions app store)
-    ;; Sessions are now automatically persisted
+    ;; Register component factories here, then restore before serving.
+    (fluxion.session.db:restore-sessions app)
     (fluxion.server:start app handler)))
 ```
+
+This adapter is explicit. Call `(fluxion.session.db:persist-session app session)`
+after changing persistent metadata and `fluxion.server:delete-session` on
+invalidation. Select a trusted store and serialisable values. Components and
+live connections are not persisted. Existing PostgreSQL installations need
+64-bit timestamp columns for Common Lisp universal time.
 
 Session garbage collection removes expired sessions from the database:
 

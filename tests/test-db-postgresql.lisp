@@ -2,13 +2,12 @@
 ;;;; Fluxion Database Layer - PostgreSQL backend contract tests
 ;;;;
 ;;;; Runs the same contract tests against a local PostgreSQL instance.
-;;;; Requires a 'fluxion_test' database accessible by the 'postgres' user.
+;;;; Use tools/test-postgres in an isolated network namespace.
 
 (in-package #:fluxion.db.tests)
 
 (def-suite :db-pg-suite
-  :description "PostgreSQL backend contract tests"
-  :in :db-suite)
+  :description "PostgreSQL backend contract tests")
 
 (in-suite :db-pg-suite)
 
@@ -18,25 +17,22 @@
 
 (defun setup-pg-test-db ()
   "Connect a PostgreSQL backend for testing."
+  (unless (equal "disposable" (uiop:getenv "FLUXION_TEST_CLUSTER"))
+    (error "Run tools/test-postgres to create a disposable cluster."))
   (let ((backend (fluxion.db.postgresql:make-postgresql-backend
                   :database "fluxion_test"
                   :user "postgres"
                   :password ""
-                  :host "localhost")))
-    (db:connect backend)
-    ;; Clean up any leftover test tables
-    (dolist (table (db:collections))
-      (when (search "test_" table)
-        (db:drop table)))))
+                  :host "127.0.0.1" :port 55432)))
+    (db:connect backend)))
 
 (defun teardown-pg-test-db ()
   "Clean up and disconnect the PostgreSQL test database."
   (when db:*backend*
-    (ignore-errors
-      (dolist (table (db:collections))
-        (when (search "test_" table)
-          (db:drop table))))
-    (db:disconnect db:*backend*)))
+    (unwind-protect
+         (when (db:collection-exists-p "test_items")
+           (db:drop "test_items"))
+      (db:disconnect db:*backend*))))
 
 (defmacro with-pg-test-db (&body body)
   "Execute BODY with a fresh PostgreSQL test database."

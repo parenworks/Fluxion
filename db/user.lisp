@@ -87,6 +87,10 @@
 (defparameter *users-table* "fluxion_users"
   "Name of the users table.")
 
+(defvar *default-permissions* nil
+  "List of permission strings automatically granted to new users.
+Set before calling user:create to apply defaults.")
+
 (defparameter *users-structure*
   '((username :text)
     (password_hash :text))
@@ -316,10 +320,6 @@ Creates the field if it does not exist, updates if it does."
 ;;; -------------------------------------------------------
 ;;; Permissions/ACL
 ;;; -------------------------------------------------------
-
-(defvar *default-permissions* nil
-  "List of permission strings automatically granted to new users.
-Set before calling user:create to apply defaults.")
 
 (defun add-default-permissions (&rest permissions)
   "Add PERMISSIONS to the default set granted to new users."

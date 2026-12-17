@@ -265,10 +265,34 @@ Safe to call on every restart; existing indexes are left untouched."
   (%ensure-index (%ensure-connected) (string collection) (string index-name)
                  fields :unique unique :method method))
 
+(defvar *commit-hooks* nil)
+
+(defun after-commit (function)
+  "Queue a zero-argument function inside DB:WITH-TRANSACTION.
+Callbacks run in registration order after a successful commit, outside
+the backend lock. Errors propagate after commit; delivery is not durable."
+  (unless (and *commit-hooks* (eq *backend* (car *commit-hooks*)))
+    (error "AFTER-COMMIT requires an active transaction on this backend."))
+  (check-type function function)
+  (push function (cdr *commit-hooks*))
+  function)
+
+(defun call-with-transaction (thunk)
+  (let* ((backend (%ensure-connected))
+         (hooks (list backend)))
+    (multiple-value-prog1
+        (let ((*commit-hooks* hooks))
+          (%execute-transaction backend thunk))
+      ;; Where a driver supports nested transactions, a successful inner
+      ;; transaction still cannot publish until the outer transaction commits.
+      (if (and *commit-hooks* (eq backend (car *commit-hooks*)))
+          (setf (cdr *commit-hooks*) (nconc (cdr hooks) (cdr *commit-hooks*)))
+          (dolist (fn (nreverse (cdr hooks))) (funcall fn))))))
+
 (defmacro with-transaction (() &body body)
   "Execute BODY within a database transaction.
 Commits on normal return, rolls back on error."
-  `(%execute-transaction (%ensure-connected) (lambda () ,@body)))
+  `(call-with-transaction (lambda () ,@body)))
 
 ;;; -------------------------------------------------------
 ;;; Convenience functions

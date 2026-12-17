@@ -4,6 +4,24 @@
 (in-package #:fluxion.tests)
 (in-suite server-suite)
 
+(test action-parameter-contracts
+  (let ((legacy (fluxion.server:make-fluxion-app))
+        (literal (fluxion.server:make-fluxion-app :parameter-keys :string)))
+    (flet ((params (app)
+             (fluxion.server::action-parameters
+              app (list :raw-body "{\"page\":\"home\",\"display_name\":\"Ada\"}"
+                        :query-string "page=ignored&title=Big%20Sky") :query t)))
+      (is (equal "home" (cdr (assoc :page (params legacy)))))
+      (is (equal "Big Sky" (cdr (assoc :title (params legacy)))))
+      (is (equal "Ada" (cdr (assoc "display_name" (params literal) :test #'string=))))
+      (is (equal "home" (cdr (assoc "page" (params literal) :test #'string=)))))
+    (let ((form (list :content-type "application/x-www-form-urlencoded"
+                      :raw-body "page=hello%20world&empty=")))
+      (is (equal '((:page . "hello world") (:empty . ""))
+                 (fluxion.server::action-parameters legacy form)))
+      (is (equal '(("page" . "hello world") ("empty" . ""))
+                 (fluxion.server::action-parameters literal form))))))
+
 (test supported-backends-are-preloaded
   "Issue #2: a deployed image must not need Quicklisp on the first request."
   (is (not (null (find-package :clack.handler.hunchentoot))))

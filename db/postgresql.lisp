@@ -47,7 +47,7 @@
    (connection :initform nil
                :accessor backend-connection
                :documentation "Active Postmodern connection.")
-   (lock :initform (bt:make-lock "pg-backend")
+   (lock :initform (bt:make-recursive-lock "pg-backend")
          :accessor backend-lock
          :documentation "Lock to serialize access to the single connection."))
   (:documentation "PostgreSQL database backend for Fluxion using Postmodern."))
@@ -129,7 +129,7 @@ Returns the converted SQL string."
 Serializes access via the backend lock to prevent concurrent query errors."
   (let ((b (gensym "BACKEND")))
     `(let ((,b ,backend))
-       (bt:with-lock-held ((backend-lock ,b))
+       (bt:with-recursive-lock-held ((backend-lock ,b))
          (let ((pomo:*database* (%ensure-conn ,b)))
            ,@body)))))
 

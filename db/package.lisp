@@ -66,6 +66,7 @@
    #:remove
    #:iterate
    #:with-transaction
+   #:after-commit
 
    ;; Convenience
    #:find-by-id

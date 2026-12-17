@@ -87,11 +87,11 @@ DATA is an alist with string keys as returned by the store."
     (let ((user-str (cdr (assoc "user_data" data :test #'string=))))
       (when (and user-str (plusp (length user-str)))
         (setf (session-user session)
-              (read-from-string user-str))))
+              (let ((*read-eval* nil)) (read-from-string user-str)))))
     (let ((roles-str (cdr (assoc "user_roles" data :test #'string=))))
       (when (and roles-str (plusp (length roles-str)))
         (setf (session-user-roles session)
-              (read-from-string roles-str))))
+              (let ((*read-eval* nil)) (read-from-string roles-str)))))
     session))
 
 ;;; -------------------------------------------------------

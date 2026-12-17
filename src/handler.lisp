@@ -13,28 +13,10 @@ Returns NIL if no body or parse failure.
 Override or wrap with :around methods for custom content types."))
 
 (defmethod parse-request-body (env)
-  (let ((body-stream (getf env :raw-body)))
-    (when body-stream
+  (let ((body (read-body-as-string env)))
+    (when (and body (plusp (length body)))
       (handler-case
-          (let ((body-string
-                  (let ((buf (make-array 4096 :element-type '(unsigned-byte 8)
-                                              :adjustable t :fill-pointer 0)))
-                    (loop for byte = (read-byte body-stream nil nil)
-                          while byte do (vector-push-extend byte buf))
-                    (babel:octets-to-string buf :encoding :utf-8))))
-            (when (and body-string (plusp (length body-string)))
-              (let ((decoded (cl-json:decode-json-from-string body-string)))
-                (mapcar (lambda (pair)
-                          (let* ((raw (string-downcase (symbol-name (car pair))))
-                                 (key (with-output-to-string (s)
-                                        (loop for i below (length raw)
-                                              if (and (char= (char raw i) #\-)
-                                                      (< (1+ i) (length raw))
-                                                      (char= (char raw (1+ i)) #\-))
-                                                do (write-char #\_ s) (incf i)
-                                              else do (write-char (char raw i) s)))))
-                            (cons key (cdr pair))))
-                        decoded))))
+          (cl-json:decode-json-from-string body)
         (error () nil)))))
 
 (defun get-request-path (env)
@@ -45,15 +27,23 @@ Override or wrap with :around methods for custom content types."))
   "Extract the request method keyword from Clack ENV."
   (getf env :request-method :get))
 
-(defun parse-query-string (env)
-  "Parse QUERY-STRING from Clack ENV into an alist of (string . string) pairs."
-  (let ((qs (getf env :query-string "")))
-    (when (and qs (plusp (length qs)))
-      (loop for pair in (uiop:split-string qs :separator "&")
-            for eq-pos = (position #\= pair)
-            when eq-pos
-              collect (cons (subseq pair 0 eq-pos)
-                            (subseq pair (1+ eq-pos)))))))
+(defun action-parameters (app env &key query)
+  "Decode JSON, forms and optional query parameters. Body fields win on ASSOC."
+  (let* ((literal (eq (app-parameter-keys app) :string))
+         (cl-json:*json-identifier-name-to-lisp*
+           (if literal #'identity cl-json:*json-identifier-name-to-lisp*))
+         (cl-json:*identifier-name-to-key*
+           (if literal #'identity cl-json:*identifier-name-to-key*))
+         (qs (and query (getf env :query-string))))
+    (flet ((fields (pairs)
+             (if literal pairs
+                 (loop for (key . value) in pairs
+                       for name = (funcall cl-json:*json-identifier-name-to-lisp* key)
+                       collect (cons (funcall cl-json:*identifier-name-to-key* name)
+                                     value)))))
+      (append (or (fields (parse-form-body env)) (parse-request-body env))
+              (when (and qs (plusp (length qs)))
+                (fields (quri:url-decode-params qs)))))))
 
 ;;; -------------------------------------------------------
 ;;; Static file serving
@@ -275,8 +265,7 @@ HTML page response."
                        ;; CLOS component actions (POST /action/component-id/action-name)
                        ((and (eq method :post)
                              (alexandria:starts-with-subseq "/action/" path))
-                        (let ((params (append (parse-query-string env)
-                                              (parse-request-body env))))
+                        (let ((params (action-parameters app env :query t)))
                           (or (dispatch-component-action app path params :session session)
                               (list 404
                                     '(:content-type "text/plain")
@@ -286,7 +275,7 @@ HTML page response."
                        ((and (eq method :post)
                              (gethash path (app-actions app)))
                         (let ((action-fn (gethash path (app-actions app)))
-                              (params (parse-request-body env)))
+                              (params (action-parameters app env)))
                           (handler-case
                               (let ((events (funcall action-fn app params)))
                                 (if (listp events)

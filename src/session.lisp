@@ -146,11 +146,7 @@ Caches the raw body string on ENV so the stream only needs to be read once."
                (search "application/x-www-form-urlencoded" content-type))
       (let ((body-string (read-body-as-string env)))
         (when (and body-string (plusp (length body-string)))
-          (loop for pair in (cl-ppcre:split "&" body-string)
-                for kv = (cl-ppcre:split "=" pair :limit 2)
-                when (= (length kv) 2)
-                collect (cons (quri:url-decode (first kv))
-                              (quri:url-decode (second kv)))))))))
+          (quri:url-decode-params body-string))))))
 
 (defun csrf-valid-p (session env)
   "Return T if the CSRF token in the request matches the session's token.

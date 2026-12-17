@@ -84,6 +84,10 @@
    (middleware  :initform nil
                :accessor app-middleware
                :documentation "List of middleware-entry structs applied at start time.")
+   (parameter-keys :initarg :parameter-keys
+                   :reader app-parameter-keys
+                   :initform :keyword
+                   :type (member :keyword :string))
    (session-store :initarg :session-store
                   :accessor app-session-store
                   :initform (make-instance 'memory-session-store)
@@ -98,13 +102,20 @@
             (hash-table-count (app-sessions app)))))
 
 (defun make-fluxion-app (&key (port 5000) static-dir (session-ttl 3600)
+                             (parameter-keys :keyword)
+                             (session-store (make-instance 'memory-session-store))
                              (reaper-interval 60) (server :woo) (request-log t))
   "Create a new Fluxion application instance.
 SERVER is the Clack backend: :woo (default) or :hunchentoot.
 Woo uses libev for async I/O. Install libev-dev to use it.
 REQUEST-LOG: when non-nil (default T), logs every request.
+PARAMETER-KEYS: :KEYWORD for legacy actions, :STRING for literal JSON keys.
+SESSION-STORE selects a store for explicit persistence operations.
 Middleware is added after creation via ADD-MIDDLEWARE."
+  (check-type parameter-keys (member :keyword :string))
   (make-instance 'fluxion-app :port port :static-dir static-dir
+                              :parameter-keys parameter-keys
+                              :session-store session-store
                               :session-ttl session-ttl
                               :reaper-interval reaper-interval
                               :server server

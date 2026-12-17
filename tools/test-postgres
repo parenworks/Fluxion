@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# SBCL must have access to ASDF dependencies without downloading them.
+set -eu
+exec bwrap --unshare-net --die-with-parent --ro-bind / / --dev /dev \
+  --proc /proc --tmpfs /tmp --setenv XDG_CACHE_HOME /tmp/cache \
+  bash -seu -- "$@" <<'SCRIPT'
+initdb -D /tmp/pg -U postgres --no-locale -E UTF8 -A trust >/dev/null
+pg_ctl -D /tmp/pg -l /tmp/pg.log -o '-k /tmp -h 127.0.0.1 -p 55432' -w start
+trap 'pg_ctl -D /tmp/pg -m fast -w stop' EXIT
+createdb -h /tmp -U postgres -p 55432 fluxion_test
+export FLUXION_TEST_CLUSTER=disposable
+if (( $# == 0 )); then
+  set -- sbcl --non-interactive --eval '(require :asdf)' \
+    --eval '(push (truename "./") asdf:*central-registry*)'
+fi
+"$@" --eval '(asdf:test-system "fluxion/db-pg-tests")'
+SCRIPT

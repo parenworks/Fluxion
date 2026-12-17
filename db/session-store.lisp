@@ -12,6 +12,8 @@
   (:export
    #:db-session-store
    #:make-db-session-store
+   #:restore-sessions
+   #:persist-session
    #:session-store-backend
    #:session-store-collection))
 
@@ -40,8 +42,8 @@ BACKEND is a connected fluxion.db backend instance."
 
 (defparameter *session-table-structure*
   '((sid :text)
-    (created_at :integer)
-    (last_accessed_at :integer)
+    (created_at :bigint)
+    (last_accessed_at :bigint)
     (csrf_token :text)
     (user_data :text)
     (user_roles :text))
@@ -70,13 +72,13 @@ actual session identifier since _id is an integer primary key.")
       (when (and user-str (stringp user-str) (plusp (length user-str)))
         (handler-case
             (setf (fluxion.server:session-user session)
-                  (read-from-string user-str))
+                  (let ((*read-eval* nil)) (read-from-string user-str)))
           (error () nil))))
     (let ((roles-str (cdr (assoc "user_roles" row :test #'string=))))
       (when (and roles-str (stringp roles-str) (plusp (length roles-str)))
         (handler-case
             (setf (fluxion.server:session-user-roles session)
-                  (read-from-string roles-str))
+                  (let ((*read-eval* nil)) (read-from-string roles-str)))
           (error () nil))))
     session))
 
@@ -145,10 +147,11 @@ actual session identifier since _id is an integer primary key.")
 
 (defun restore-sessions (app)
   "Load persisted sessions into the app's in-memory session table.
-Call this after server start to restore sessions from the previous run.
+Call once after registering factories, before accepting requests.
 Per-session components are recreated from factories."
   (let ((store (fluxion.server:app-session-store app))
         (restored 0))
+    (fluxion.server:gc-sessions store (fluxion.server:app-session-ttl app))
     (dolist (session (fluxion.server:load-all-sessions store))
       ;; Recreate per-session components from factories
       (maphash (lambda (id factory-fn)

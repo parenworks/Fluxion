@@ -33,6 +33,9 @@
 
 (in-package #:fluxion.mail)
 
+(defvar *from* "noreply@localhost"
+  "Default sender address for outgoing mail.")
+
 ;;; -------------------------------------------------------
 ;;; Backend protocol
 ;;; -------------------------------------------------------
@@ -183,9 +186,6 @@ HEADERS is an alist of additional headers."))
 
 (defvar *backend* (make-log-mail-backend)
   "The currently active mail backend. Defaults to log backend.")
-
-(defvar *from* "noreply@localhost"
-  "Default sender address for outgoing mail.")
 
 (defvar *on-send* nil
   "Hook function called before sending. Receives (to subject body &key from html-p headers).
