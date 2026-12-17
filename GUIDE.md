@@ -316,7 +316,10 @@ Use the router for multi-page applications:
 
 ## Server Backend
 
-Fluxion uses [Clack](https://github.com/fukamachi/clack) as its server abstraction. You choose the backend:
+Fluxion uses [Clack](https://github.com/fukamachi/clack). The two backends
+tested here are Woo and Hunchentoot. Fluxion loads both handlers, so keep
+libev available even when selecting Hunchentoot. Other Clack handlers need
+their streaming behaviour checked before use.
 
 ### Woo (Default)
 
@@ -325,8 +328,7 @@ Fluxion uses [Clack](https://github.com/fukamachi/clack) as its server abstracti
 ```
 
 - libev event loop (async I/O)
-- Handles thousands of concurrent SSE connections with minimal thread overhead
-- ~250x higher HTTP throughput than Hunchentoot in benchmarks
+- Fluxion runs one writer thread per open SSE stream to keep the loop free
 - Requires `libev-dev` system package
 - The default for both development and production
 
@@ -338,7 +340,7 @@ Fluxion uses [Clack](https://github.com/fukamachi/clack) as its server abstracti
 
 - Thread-per-connection model
 - Excellent error messages and debug mode
-- No native dependencies
+- An SSE stream occupies its request thread until the writer exits
 - Useful if you want Hunchentoot's interactive debugger during development
 
 **Install libev:**
@@ -360,10 +362,11 @@ sudo pacman -S libev
 (ql:quickload "clack-handler-woo")
 ```
 
-You can also override the backend at start time without recreating the app:
+For an app and page handler you have already defined, choose one of these
+calls. The `:server` argument overrides the app setting at startup:
 
 ```lisp
-;; Default (Woo)
+;; Use the app's configured backend (Woo unless overridden)
 (fluxion.server:start app handler)
 
 ;; Override to Hunchentoot for debugging
@@ -372,15 +375,10 @@ You can also override the backend at start time without recreating the app:
 
 ### Choosing a Backend
 
-|                       | Woo (default)                | Hunchentoot               |
-| --------------------- | ---------------------------- | ------------------------- |
-| 1,600 GET requests    | 0.036s                       | 8.9s                      |
-| 1,600 POST requests   | 0.028s                       | 8.8s                      |
-| SSE connections       | event-loop, minimal overhead | 1 thread each             |
-| Debug experience      | Minimal                      | Excellent                 |
-| Native deps           | libev                        | None                      |
-
-Woo is the default because its event-loop architecture is a natural fit for Fluxion's SSE-heavy workload. Use Hunchentoot when you want its interactive debugger during development.
+Use Woo for event-driven HTTP or Hunchentoot for its request-thread model
+and interactive debugger. Both consume a thread for each live SSE stream.
+Measure latency, memory and action throughput with the expected number of
+open streams; a short HTTP-only benchmark does not measure that workload.
 
 ---
 
@@ -1064,7 +1062,8 @@ By default, sessions live in memory and are lost on restart. For production, use
 
 Automatic mode prepares the store, discards expired rows and restores active
 sessions when constructing the Clack handler. It writes after normal dispatch
-of requests with a session, not after every assignment or SSE tick. A store
+of requests with a session, not after every assignment or SSE tick. Live
+streams also refresh the session roughly every half TTL. A store
 failure propagates to the caller. Use a dedicated connection per app and
 store, not a SQLite handle shared with other transactions. Use a single
 server process per store; this is not distributed session coordination.

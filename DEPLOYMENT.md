@@ -14,7 +14,7 @@ Browser <---> Reverse Proxy (nginx/Caddy) <---> Fluxion (Woo on port 5000)
 
 The reverse proxy handles TLS, serves cached static files, and forwards requests to Woo (or Hunchentoot). The critical thing is that SSE connections on `/sse` must be passed through without buffering.
 
-Fluxion spawns a dedicated thread per SSE connection so Woo's event loop stays free for regular requests. On Hunchentoot this frees the request thread back to the pool. Both backends support hundreds of concurrent SSE connections without blocking action processing.
+On Woo, Fluxion gives each SSE connection its own writer thread so the event loop can serve other requests. On Hunchentoot, the writer stays on the request thread until the stream ends. Budget for one thread per open stream on either backend, with additional capacity for HTTP actions.
 
 ## Building for Production
 
@@ -53,7 +53,7 @@ For a standalone binary:
 
 Note: On CCL with the Woo backend, avoid starting and stopping multiple servers in the same process (see README for details). For production deployment with a single server instance, Woo on CCL works fine. Alternatively, use `:server :hunchentoot`.
 
-Woo requires `libev-dev` at runtime. Install it before deploying:
+The web system loads both Clack handlers. Make libev available even if the application selects Hunchentoot. On Debian and Ubuntu:
 
 ```bash
 # Debian/Ubuntu
@@ -353,7 +353,7 @@ Disable with `:request-log nil` if you handle logging elsewhere.
 
 ## Checklist
 
-- [ ] Install `libev-dev` if using Woo (default)
+- [ ] Make libev available for the bundled Woo handler
 - [ ] Build the client runtime: `(fluxion.client:build-client)`
 - [ ] Set appropriate `:session-ttl` for your use case
 - [ ] Pass `:csrf-token` to `render-page` in all page handlers
