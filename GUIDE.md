@@ -1013,6 +1013,39 @@ callback. Callbacks run in order, outside the backend transaction. An error
 stops subsequent callbacks but cannot reverse the commit. Re-read the data
 to recover. These callbacks are not a durable event queue.
 
+## Kairos
+
+With Kairos visible to ASDF, load `fluxion/db-kairos` for native Datalog,
+time travel and atomic datom batches. It does not emulate tables, raw SQL,
+joins or SQL-backed services. Use a relational backend alongside it when
+needed. Loading the web framework alone does not load Kairos.
+
+```lisp
+(asdf:load-system "fluxion/db-kairos")
+(let* ((fluxion.db:*backend* nil)
+       (schema (kairos:defschema (:task/name :db.type/string :db.card/one)))
+       (store (fluxion.db.kairos:make-kairos-backend :memory :schema schema)))
+  (fluxion.db:with-connection (store)
+    (fluxion.db:with-transaction ()
+      (kairos:tx-assert 1 :task/name "Plan"))
+    (let ((basis (fluxion.db.kairos:with-kairos (store) (kairos:db-basis))))
+      (fluxion.db:with-transaction ()
+        (kairos:tx-assert 1 :task/name "Done")
+        (fluxion.db:after-commit (lambda () (format t "Saved~%"))))
+      (fluxion.db.kairos:with-kairos (store)
+        (kairos:q :select (?name) :where ((?id :task/name ?name))
+                  :in (:as-of basis)))))) ; the earlier name, "Plan"
+```
+
+Replace `:memory` with a dedicated WAL path for durability. Keep one open
+backend per WAL and use the original schema on reopen. In a request thread
+bind `(let ((fluxion.db:*backend* store)) ...)` around writes. Use only
+`kairos:tx-assert` and `kairos:tx-retract` for staged changes, not a
+separate `kairos:transact`. Reads see the last committed basis. Do not
+nest transactions or perform network I/O under the peer lock. The adapter
+serialises access per backend; there is no cross-database atomic commit.
+Run `(asdf:test-system "fluxion/db-kairos")` to verify the adapter.
+
 ## Session Persistence
 
 By default, sessions live in memory and are lost on restart. For production, use `fluxion/session-db` to persist sessions to the database.
@@ -1023,16 +1056,23 @@ By default, sessions live in memory and are lost on restart. For production, use
 (let* ((backend (fluxion.db.sqlite:make-sqlite-backend :database "app.db"))
        (store (fluxion.session.db:make-db-session-store backend)))
   (fluxion.db:connect backend)
-  (fluxion.server:store-setup store)
-  (let ((app (fluxion.server:make-fluxion-app :session-store store)))
-    ;; Register component factories here, then restore before serving.
-    (fluxion.session.db:restore-sessions app)
+  (let ((app (fluxion.server:make-fluxion-app
+              :session-store store :session-persistence :automatic)))
+    ;; Register component factories here before serving.
     (fluxion.server:start app handler)))
 ```
 
-This adapter is explicit. Call `(fluxion.session.db:persist-session app session)`
-after changing persistent metadata and `fluxion.server:delete-session` on
-invalidation. Select a trusted store and serialisable values. Components and
+Automatic mode prepares the store, discards expired rows and restores active
+sessions when constructing the Clack handler. It writes after normal dispatch
+of requests with a session, not after every assignment or SSE tick. A store
+failure propagates to the caller. Use a dedicated connection per app and
+store, not a SQLite handle shared with other transactions. Use a single
+server process per store; this is not distributed session coordination.
+
+In default `:manual` mode call `(fluxion.session.db:restore-sessions app)`
+before starting and `(fluxion.session.db:persist-session app session)` after
+changes. Also save explicitly for background changes in automatic mode.
+Select a trusted store and serialisable values. Components and
 live connections are not persisted. Existing PostgreSQL installations need
 64-bit timestamp columns for Common Lisp universal time.
 

@@ -335,6 +335,8 @@ Slots:
 - **`request-log`** - When non-nil, log every request to *standard-output*.
 - **`middleware`** - List of middleware-entry structs applied at start time.
 - **`parameter-keys`**
+- **`session-persistence`**
+- **`session-store-lock`**
 - **`session-store`** - Pluggable session store for persistence. Default is in-memory only.
 
 ### Class: `fluxion-error`
@@ -427,8 +429,7 @@ Middleware is applied in registration order (first = outermost).
 
 **`component-not-found-id (condition)`** - The component-id string that could not be resolved.
 
-**`delete-session (store session-id)`** - Remove a session from the backing store.
-Called when a session is reaped or explicitly invalidated.
+**`delete-session (store session-id)`** - Remove a session from the backing store. Does not evict live sessions.
 
 **`eq-closed-p (queue)`** - Whether the event queue has been closed.
 
@@ -490,8 +491,8 @@ that returns a fresh component instance.
 
 **`stop (app)`** - Stop the Fluxion application server.
 
-**`store-session (store session)`** - Persist SESSION to the backing store. Called on session creation
-and periodically on mutation (touch, auth changes).
+**`store-session (store session)`** - Persist SESSION to the backing store. Automatic mode calls this
+after request dispatch, not on every in-memory mutation.
 
 **`store-setup (store)`** - One-time initialization for the store (create tables, etc.).
 Idempotent: safe to call multiple times.
@@ -562,15 +563,17 @@ MAX-AGE: preflight cache duration in seconds (default 86400).
 
 **`make-fluxion-app (&key (port 5000) static-dir (session-ttl 3600) (parameter-keys keyword) (session-store
                                                                          (make-instance
-                                                                          'memory-session-store)) (reaper-interval
-                                                                                                   60) (server
-                                                                                                        woo) (request-log
-                                                                                                              t))`** - Create a new Fluxion application instance.
+                                                                          'memory-session-store)) (session-persistence
+                                                                                                   manual) (reaper-interval
+                                                                                                            60) (server
+                                                                                                                 woo) (request-log
+                                                                                                                       t))`** - Create a new Fluxion application instance.
 SERVER is the Clack backend: :woo (default) or :hunchentoot.
 Woo uses libev for async I/O. Install libev-dev to use it.
 REQUEST-LOG: when non-nil (default T), logs every request.
 PARAMETER-KEYS: :KEYWORD for legacy actions, :STRING for literal JSON keys.
-SESSION-STORE selects a store for explicit persistence operations.
+SESSION-PERSISTENCE :AUTOMATIC restores SESSION-STORE at startup, saves
+after request dispatch and collects expired records. Default :MANUAL.
 Middleware is added after creation via ADD-MIDDLEWARE.
 
 **`make-rate-limiter (&key (requests-per-second 10) (burst 20) (key-fn nil))`** - Return a middleware that rate-limits requests using a token bucket.
@@ -608,10 +611,15 @@ Returns NIL if the user has the role (meaning: proceed normally).
 If the user is not authenticated at all, redirects to LOGIN-URL.
 If authenticated but lacking the role, returns 403 (or redirects to FORBIDDEN-URL).
 
+**`restore-sessions (app)`** - Restore active sessions before serving, without remounting existing sessions.
+
 **`router-handler (router)`** - Return a page-handler function suitable for passing to start.
 This bridges the router into the existing Fluxion server.
 
 **`send-event (stream event)`** - Write a single SSE-EVENT to STREAM.
+
+**`serialize-session (session)`** - Convert SESSION's persistent fields to an alist for storage.
+Components and event queues are runtime-only and not serialized.
 
 **`session-expired-p (session ttl)`** - Return T if SESSION has not been accessed within TTL seconds.
 
@@ -1593,6 +1601,34 @@ Includes _id if set.
 **`save (model)`** - Save MODEL to the database.
 If the model is new (no ID), inserts it.
 If the model has an ID, updates the existing record.
+
+---
+
+## Kairos - native temporal reads and transaction integration
+
+Package: `fluxion.db.kairos`
+
+### Class: `kairos-backend`
+
+One Kairos connection, shared by request threads through WITH-KAIROS.
+
+Slots:
+
+- **`path`**
+- **`schema`**
+- **`lock`**
+- **`peer`**
+- **`transactor`**
+- **`rules`**
+
+### Macros
+
+**`with-kairos ((backend) &body body)`** *(macro)* - Bind BACKEND for a short block of native Kairos reads on this thread.
+Use DB:WITH-TRANSACTION separately for writes and after-commit publication.
+
+### Functions
+
+**`make-kairos-backend (path &key schema)`** - Use :MEMORY or a dedicated WAL path. Supply the same schema when reopening.
 
 ---
 

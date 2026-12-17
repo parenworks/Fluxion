@@ -25,6 +25,7 @@ Beyond the reactive UI, Fluxion provides the full application stack as modular A
 
 Read the [architecture](ARCHITECTURE.org) and [Lattice semantics](LATTICE.org)
 for the framework boundaries, behavioural guarantees and design trade-offs.
+The [development roadmap](ROADMAP.org) tracks the next three priorities.
 For reactive computation without the web stack, load
 `(ql:quickload "fluxion/lattice")` and use `fluxion.cells` or `fluxion.lattice`.
 
@@ -501,8 +502,17 @@ Fluxion includes a database abstraction layer with SQLite and PostgreSQL backend
   (fluxion.server:make-fluxion-app :session-store store))
 ```
 
-Persistence is explicit. See the [session guide](GUIDE.md#session-persistence)
-for the required save and restore calls.
+Select `:session-persistence :automatic` to restore at startup, save after
+request dispatch and expire stale records. The default is manual. See
+the [session guide](GUIDE.md#session-persistence) for lifecycle details.
+
+### Native temporal storage
+
+`fluxion/db-kairos` integrates [Kairos](https://github.com/parenworks/kairos)
+with the database transaction and after-commit protocol. Use Datalog, not
+the relational collection API. See [the example](GUIDE.md#kairos).
+Kairos is optional and licensed AGPL-3.0-or-later. Review its licence
+before distributing or hosting a combined application.
 
 ## Ban System
 

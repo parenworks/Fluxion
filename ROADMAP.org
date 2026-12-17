@@ -1,0 +1,57 @@
+#+title: Fluxion development roadmap
+#+date: 2026-12-17
+#+startup: showall
+
+These are the next stages after database integration and Observatory.
+The priority groups are a development plan, not a list of released features.
+See [[file:ARCHITECTURE.org][Architecture]] and [[file:LATTICE.org][Lattice]] for the current contracts and baseline.
+
+* P1 - Isolation, lifecycle and reliability
+
+** TODO Independent reactive graphs and removal of global lock contention
+Measure independent sessions versus a shared graph. Demonstrate that a slow
+computation in one domain does not stall an unrelated domain.
+
+** TODO Explicit effect scheduling and resource disposal
+Define when effects run, who owns them and how to dispose of subscriptions,
+timers and background work on unmount. Test repeated mount/unmount cycles.
+
+** TODO Browser reconnection and missed-update recovery
+Disconnect a real browser mid-update, change server state, then reconnect.
+Verify the DOM converges without duplicate actions or missing changes.
+
+** TODO Concurrent user and sustained-load benchmarking
+Publish reproducible workloads, latency distributions, throughput, memory
+use and error counts over time. Separate cold starts from steady state.
+
+* P2 - Incremental computation and observability
+
+** TODO Logical epochs and versioned incremental computation
+Separate last verification from last value change. Compare with the current
+reference graphs and the discovery-order benchmark.
+
+** TODO Reactive database queries and projection invalidation
+Invalidate affected projections after commit, not on rollback. Define how
+to observe changes from another writer and avoid publishing stale results.
+
+** TODO Advanced constraint networks and convergence policies
+Specify conflict handling, tolerances and failure behaviour for cycles.
+Keep acyclic updates independent of numerical solver policy.
+
+** TODO Framework-level tracing and reactive graph visualisation
+Explain which change caused a recomputation, effect and browser patch.
+Measure tracing overhead and make collection optional.
+
+* P3 - Delivery, comparison and distribution
+
+** TODO Durable application event delivery
+Test recovery from a process exit after commit but before publication.
+Define retry, ordering and idempotency semantics.
+
+** TODO Comparative benchmarks against other web frameworks
+Match application behaviour, payloads, hardware, concurrency and warm-up.
+Publish the workloads and raw measurements alongside conclusions.
+
+** TODO Developer tooling, examples and release packaging
+Verify installation, documented examples and upgrade paths in clean
+environments. Include the downstream compatibility checks in release review.

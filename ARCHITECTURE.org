@@ -38,6 +38,7 @@ opening a database or loading either database driver.
 | db | Backend protocol, query DSL, models | Browser state |
 | rdb | Relational operations | Application-specific SQL |
 | db-sqlite, db-pg | Driver and SQL dialect | UI scheduling |
+| db-kairos | Native Datalog, temporal views, datom commits | SQL collection emulation |
 | migrate | Schema version transitions | Application startup policy |
 | session-db | Persistent session adapter | Component instances, queues |
 | user, auth, ban, profile | Optional application services | The cell graph |
@@ -120,7 +121,9 @@ An application owns the session table; a session owns the component tree
 and event queue. Memory remains the default. The optional store protocol
 is =store-setup=, =store-session=, =load-session=, =load-all-sessions=,
 =delete-session= and =gc-sessions=. The existence of an adapter alone does
-not imply automatic restart recovery. Explicitly call
+not imply automatic restart recovery. With =:session-persistence :automatic=
+the Clack handler restores at startup and writes after session-bearing
+requests. The reaper collects expired records. In manual mode call
 =fluxion.session.db:persist-session= after changes. At startup, register
 the factories, then call =fluxion.session.db:restore-sessions= once before
 accepting requests. Expired records are collected before remounting. The
@@ -212,9 +215,10 @@ under [[file:README.md][Running the tests]] to repeat the checks.
 
 | Target | Revision or environment | Result |
 |--------+-------------------------+--------------------------------------------------|
-| Fluxion core | Integrated | 466 checks, including HTTP, SSE and generated DAGs |
-| Database and extensions | SQLite in memory | 551 checks, including explicit store restoration |
-| PostgreSQL | Disposable cluster | 48 checks, including outer rollback of savepoints |
+| Fluxion core | Integrated | 468 checks, including HTTP, SSE and generated DAGs |
+| Database and extensions | SQLite in memory | 556 checks, including automatic and manual restoration |
+| PostgreSQL | Disposable cluster | 51 checks, including savepoints and session metadata |
+| Kairos | 9d9e36a | 14 checks, including WAL reopen, history and thread isolation |
 | Browser | Counter example | Four actions, DOM updates and a clock push |
 | CLoak | 449cdae | 495 checks, navigation, render, login page and JS |
 | Switchyard | f8467bc | 198 checks, cockpit navigation, render and patch |
@@ -222,7 +226,7 @@ under [[file:README.md][Running the tests]] to repeat the checks.
 | Sleevenotes | bf1203d | Home page HTTP, not-found render and patch |
 | Strata | c376760 | 45 model, 15 API and 38 MCP checks, literal keys and login component |
 
-The FiveAM total is 1,856 checks with no skips or failures. Browser and
+The FiveAM total is 1,880 checks with no skips or failures. Browser and
 application smoke checks are additional. The [[file:LATTICE.org][scheduler measurements]]
 describe in-process graphs, not end-to-end throughput.
 
@@ -237,5 +241,11 @@ describe in-process graphs, not end-to-end throughput.
 - Measure independent graphs under load before replacing the global lock.
   Compare equivalent end-to-end applications before making performance
   claims about other frameworks. Repeat on additional platforms.
-- Treat automatic store lifecycle, reliable post-commit delivery and
+- Treat multi-process session coordination, reliable post-commit delivery and
   an owned effect API as separate design work, not implied features.
+
+See the [[file:ROADMAP.org][development roadmap]] for the next stages. The optional
+=fluxion/db-kairos= system shares connection, transaction and publication
+semantics, not SQL statements. Native Datalog reads use a short, per-backend
+critical section; the SQL-based application services remain separate.
+Reactive projection invalidation is future work, not part of this adapter.
