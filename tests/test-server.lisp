@@ -4,6 +4,11 @@
 (in-package #:fluxion.tests)
 (in-suite server-suite)
 
+(test supported-backends-are-preloaded
+  "Issue #2: a deployed image must not need Quicklisp on the first request."
+  (is (not (null (find-package :clack.handler.hunchentoot))))
+  (is (not (null (find-package :clack.handler.woo)))))
+
 ;;; -------------------------------------------------------
 ;;; Session tests
 ;;; -------------------------------------------------------

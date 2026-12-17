@@ -279,10 +279,13 @@ HTML page response."
 ;;; -------------------------------------------------------
 
 (defgeneric start (app page-handler &key)
-  (:documentation "Start the Fluxion application server."))
+  (:documentation "Start the Fluxion application server. FLUXION-APP accepts
+:PORT and :SERVER overrides, :ADDRESS (default 127.0.0.1) and :DEBUG (default T)."))
 
 (defmethod start ((app fluxion-app) page-handler &key (port nil port-supplied-p)
-                                                      (server nil server-supplied-p))
+                                                      (server nil server-supplied-p)
+                                                      (address "127.0.0.1")
+                                                      (debug t))
   (when port-supplied-p
     (setf (app-port app) port))
   (when server-supplied-p
@@ -292,7 +295,9 @@ HTML page response."
     (setf (app-handler app)
           (clack:clackup clack-app
                          :port (app-port app)
-                         :server (app-server app)))
+                         :server (app-server app)
+                         :address address
+                         :debug debug))
     (start-session-reaper app)
     app))
 

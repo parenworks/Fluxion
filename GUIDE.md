@@ -63,14 +63,23 @@ Cell-backed slots automatically trigger patches when their values change. No man
 
 ### Multi-Cell Consistency
 
-When multiple cells must update atomically, use `with-transaction`. Watchers see the final state, never intermediate values.
+Use `with-transaction` to batch related writes. Read derived values after
+the outer transaction returns, not between the writes. Transactions are
+not a rollback mechanism.
 
 ```lisp
 (fluxion.cells:with-transaction
   (setf (cell-a-value comp) new-a)
   (setf (cell-b-value comp) new-b))
-;; Watchers fire once, in topological order, after both are set.
+;; Both values are now visible in one component patch.
 ```
+
+Computed cells settle before ordinary observers. Multiple writes to one
+cell produce one notification with its final and original values, unless
+they compare equal. A watcher that writes another value starts a feedback
+round. Prefer a pure computed cell for derived values and keep renders
+read-only. Use the [diamond example](README.md#transactions-glitch-free-propagation)
+to check when a transaction is needed.
 
 ### Computed Cells
 

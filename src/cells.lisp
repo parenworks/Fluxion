@@ -65,12 +65,9 @@ Returns them in the order they were collected."
 ;;; causes D to see an inconsistent intermediate state (glitch) because B
 ;;; fires before C has updated.
 ;;;
-;;; Solution: height-based topological scheduling.
-;;; - Each cell has a `height`: 0 for base cells, max(dep heights)+1 for derived.
-;;; - During a transaction, notifications are deferred into a priority queue.
-;;; - The queue is flushed in height order, so derived cells at the same level
-;;;   all update before any cell at a higher level is recomputed.
-;;; - Each cell is recomputed at most once per transaction (deduplication).
+;;; Mark the affected graph before flushing. Height orders the usual case;
+;;; a thunk that switches branches also settles newly read inputs on demand.
+;;; Watchers observe settled values. Feedback writes start another round.
 
 ;;; -------------------------------------------------------
 ;;; Convergence safety
@@ -94,7 +91,7 @@ Returns them in the order they were collected."
                      (propagation-limit-remaining c)))))
 
 (defvar *max-propagation-rounds* 100
-  "Maximum number of flush iterations per transaction before signalling
+  "Maximum number of propagation and feedback rounds before signalling
 PROPAGATION-LIMIT-EXCEEDED.  Set to NIL to disable the cap (not recommended).")
 
 (defvar *transaction* nil
@@ -102,39 +99,17 @@ PROPAGATION-LIMIT-EXCEEDED.  Set to NIL to disable the cap (not recommended).")
 Bound to a transaction struct by WITH-TRANSACTION.")
 
 (defstruct tx
-  (queue    nil :type list)
-  (seen     (make-hash-table :test 'eq) :type hash-table))
-
-(defun tx-enqueue (tx cell)
-  "Add CELL to the transaction's priority queue (unless already queued)."
-  (unless (gethash cell (tx-seen tx))
-    (setf (gethash cell (tx-seen tx)) t)
-    (push cell (tx-queue tx))))
-
-(defun tx-flush (tx)
-  "Process all queued cells in height order (lowest first).
-Cells may enqueue further cells during processing; loop until empty.
-Signals PROPAGATION-LIMIT-EXCEEDED if the queue keeps refilling beyond
-*MAX-PROPAGATION-ROUNDS* iterations."
-  (loop with rounds = 0 while (tx-queue tx) do
-    (when (and *max-propagation-rounds*
-               (> (incf rounds) *max-propagation-rounds*))
-      (error 'propagation-limit-exceeded
-             :rounds rounds
-             :remaining (length (tx-queue tx))))
-    (let ((sorted (sort (tx-queue tx) #'< :key #'cell-height)))
-      (setf (tx-queue tx) nil)
-      (clrhash (tx-seen tx))
-      (dolist (cell sorted)
-        (typecase cell
-          (computed-cell (recompute cell))
-          (t (notify-watchers cell
-                              (slot-value cell 'value)
-                              (slot-value cell 'value))))))))
+  (queue nil)
+  (pending (make-hash-table :test 'eq))
+  (propagators nil)
+  (observers nil)
+  (originals (make-hash-table :test 'eq))
+  (patches nil)
+  (flushing-p nil))
 
 (defmacro with-transaction (&body body)
-  "Execute BODY within a transaction. All cell notifications are deferred
-and flushed in topological (height) order at the end, preventing glitches.
+  "Batch writes in BODY. Settle computed dependencies and propagators
+before delivering coalesced watcher notifications. This is not rollback.
 Transactions nest: only the outermost transaction flushes.
 Thread-safe: the outermost transaction holds the cell graph lock."
   (let ((outer (gensym "OUTER-")))
@@ -143,7 +118,7 @@ Thread-safe: the outermost transaction holds the cell graph lock."
            (progn ,@body)
            (with-cell-lock
              (let ((*transaction* (make-tx)))
-               (prog1 (progn ,@body)
+               (multiple-value-prog1 (progn ,@body)
                  (tx-flush *transaction*))))))))
 
 ;;; -------------------------------------------------------
@@ -209,6 +184,8 @@ When called inside a computed cell's thunk, records the read for dependency trac
 Thread-safe: acquires the cell graph lock."
   (with-cell-lock
     (when *tracking-reads*
+      (when (and *transaction* (tx-flushing-p *transaction*))
+        (tx-settle *transaction* cell))
       (pushnew cell (car *tracking-reads*)))
     (slot-value cell 'value)))
 
@@ -220,15 +197,7 @@ Thread-safe: acquires the cell graph lock."
     (let ((old-value (slot-value cell 'value)))
       (unless (funcall (cell-test cell) old-value new-value)
         (setf (slot-value cell 'value) new-value)
-        (if *transaction*
-            ;; Defer: enqueue downstream dependents
-            (dolist (entry (cell-watchers cell))
-              (let ((target (watcher-target entry)))
-                (if target
-                    (tx-enqueue *transaction* target)
-                    ;; Non-cell watchers (e.g. component connectors) fire immediately
-                    (funcall (cell-watcher-fn entry) new-value old-value))))
-            (notify-watchers cell new-value old-value)))))
+        (notify-watchers cell new-value old-value))))
   new-value)
 
 ;;; -------------------------------------------------------
@@ -247,6 +216,8 @@ Thread-safe: acquires the cell graph lock."
 (defun watch (cell fn &key target)
   "Register FN as a watcher on CELL.
 FN is called with (new-value old-value) whenever the cell changes.
+Inside a transaction, ordinary watchers receive the settled value and
+the first old value once per round, unless these compare equal.
 TARGET optionally references the downstream cell (for transaction scheduling).
 Thread-safe: acquires the cell graph lock.
 Returns the watcher entry."
@@ -275,29 +246,33 @@ Thread-safe: acquires the cell graph lock."
     (cell-watcher-target entry)))
 
 (defun notify-watchers (cell new-value old-value)
-  "Call all watchers of CELL with the new and old values."
+  "Schedule a change in a transaction, or deliver it synchronously."
   (dolist (entry (cell-watchers cell))
-    (if (cell-watcher-p entry)
-        (funcall (cell-watcher-fn entry) new-value old-value)
-        ;; Legacy: bare function (shouldn't happen but defensive)
-        (funcall entry new-value old-value))))
+    (if *transaction*
+        (tx-schedule *transaction* cell entry old-value)
+        (funcall (if (cell-watcher-p entry) (cell-watcher-fn entry) entry)
+                 new-value old-value))))
 
 ;;; -------------------------------------------------------
 ;;; Component integration
 ;;; -------------------------------------------------------
 
+(defun patch-connected (component mode)
+  (fluxion.components:mark-dirty component)
+  (collect-events (fluxion.components:patch-component component :mode mode)))
+
 (defun connect (cell component &key (mode "morph"))
   "Connect CELL to COMPONENT so that changes auto-patch.
 When CELL's value changes, COMPONENT is re-rendered and a patch event
 is collected into *pending-events* (if bound).
+Transactions coalesce patches for the same component and mode.
 Returns the watcher entry (useful for later disconnection)."
-  (let ((fn (lambda (new-value old-value)
-              (declare (ignore new-value old-value))
-              (fluxion.components:mark-dirty component)
-              (let ((events (fluxion.components:patch-component component :mode mode)))
-                (collect-events events)))))
-    ;; Component watchers have no target cell (they fire immediately even in transactions)
-    (watch cell fn)))
+  (watch cell
+    (lambda (new old)
+      (declare (ignore new old))
+      (if *transaction*
+          (pushnew (cons component mode) (tx-patches *transaction*) :test #'equal)
+          (patch-connected component mode)))))
 
 (defun disconnect (cell watcher)
   "Remove a previously connected watcher from CELL."
@@ -367,14 +342,7 @@ Updates height to max(dep heights) + 1 for topological ordering."
     (let ((old-value (slot-value computed 'value)))
       (unless (funcall (cell-test computed) old-value new-value)
         (setf (slot-value computed 'value) new-value)
-        (if *transaction*
-            ;; Enqueue downstream dependents
-            (dolist (entry (cell-watchers computed))
-              (let ((target (watcher-target entry)))
-                (if target
-                    (tx-enqueue *transaction* target)
-                    (funcall (cell-watcher-fn entry) new-value old-value))))
-            (notify-watchers computed new-value old-value))))
+        (notify-watchers computed new-value old-value)))
     new-value))
 
 ;;; -------------------------------------------------------
@@ -446,7 +414,7 @@ For multiple outputs, FN returns a list of values."
                    (declare (ignore new-value old-value))
                    (fire-propagator propagator))))
     (dolist (input (propagator-inputs propagator))
-      (watch input watcher))
+      (watch input watcher :target propagator))
     (setf (propagator-installed-watchers propagator) (list watcher))))
 
 (defun fire-propagator (propagator)
@@ -474,6 +442,93 @@ Wraps output writes in a transaction to prevent glitches."
     (dolist (input (propagator-inputs propagator))
       (unwatch input watcher)))
   (setf (propagator-installed-watchers propagator) nil))
+
+;;; -------------------------------------------------------
+;;; Transaction scheduling
+;;; -------------------------------------------------------
+
+(defun tx-mark (tx cell &optional (state :dirty))
+  ;; A direct input changed (:dirty). More distant descendants only need
+  ;; checking: an intermediate result may compare equal and stop propagation.
+  (let ((prior (gethash cell (tx-pending tx))))
+    (cond ((null prior)
+           (setf (gethash cell (tx-pending tx)) state)
+           (push cell (tx-queue tx))
+           (dolist (entry (cell-watchers cell))
+             (let ((target (watcher-target entry)))
+               (when (typep target 'computed-cell)
+                 (tx-mark tx target :check)))))
+          ((and (eq prior :check) (eq state :dirty))
+           (setf (gethash cell (tx-pending tx)) :dirty)))))
+
+(defun tx-schedule (tx cell entry old)
+  (let ((target (watcher-target entry)))
+    (typecase target
+      (cell (tx-mark tx target))
+      (propagator (pushnew target (tx-propagators tx)))
+      (t
+       ;; Keep the first old value even for multiple writes or a NIL value.
+       (unless (nth-value 1 (gethash entry (tx-originals tx)))
+         (setf (gethash entry (tx-originals tx)) old)
+         (push (cons cell entry) (tx-observers tx)))))))
+
+(defun tx-settle (tx cell)
+  (let* ((pending (tx-pending tx))
+         (state (gethash cell pending)))
+    (when state
+      (when (eq state :running)
+        (error "Circular computed dependency at ~S." cell))
+      (when (eq state :check)
+        (dolist (dep (computed-dependencies cell))
+          (tx-settle tx dep)))
+      (cond ((eq (gethash cell pending) :dirty)
+             (setf (gethash cell pending) :running)
+             (if (typep cell 'computed-cell)
+                 (recompute cell)
+                 (let ((value (slot-value cell 'value)))
+                   (notify-watchers cell value value))))
+            (t
+             ;; A dependency may have changed height without changing value.
+             (setf (cell-height cell)
+                   (1+ (reduce #'max (computed-dependencies cell)
+                               :key #'cell-height :initial-value 0)))))
+      (remhash cell pending))))
+
+(defun tx-deliver (tx)
+  (let ((observers (nreverse (tx-observers tx)))
+        (originals (tx-originals tx)))
+    (setf (tx-observers tx) nil
+          (tx-originals tx) (make-hash-table :test 'eq))
+    ;; A feedback watcher can write a cell watched by a later callback.
+    ;; Freeze this round's arguments before starting the next round.
+    (loop for (cell . entry) in observers
+          for value = (slot-value cell 'value)
+          do (setf (gethash entry originals) (cons value (gethash entry originals))))
+    (loop for (cell . entry) in observers
+          for (new . old) = (gethash entry originals)
+          when (and (member entry (cell-watchers cell))
+                    (not (funcall (cell-test cell) old new)))
+            do (funcall (if (cell-watcher-p entry) (cell-watcher-fn entry) entry)
+                        new old))))
+
+(defun tx-flush (tx)
+  (setf (tx-flushing-p tx) t)
+  (loop for round from 1
+        while (or (tx-queue tx) (tx-propagators tx) (tx-observers tx)) do
+    (when (and *max-propagation-rounds* (> round *max-propagation-rounds*))
+      (error 'propagation-limit-exceeded :rounds round
+             :remaining (+ (length (tx-queue tx)) (length (tx-propagators tx))
+                           (length (tx-observers tx)))))
+    (let ((queue (shiftf (tx-queue tx) nil)))
+      (dolist (cell (stable-sort queue #'< :key #'cell-height))
+        (tx-settle tx cell)))
+    (dolist (p (nreverse (shiftf (tx-propagators tx) nil)))
+      (when (propagator-installed-watchers p)
+        (fire-propagator p)))
+    (when (and (tx-observers tx) (not (tx-queue tx)) (not (tx-propagators tx)))
+      (tx-deliver tx)))
+  (dolist (patch (nreverse (tx-patches tx)))
+    (patch-connected (car patch) (cdr patch))))
 
 ;;; -------------------------------------------------------
 ;;; Rational size guard

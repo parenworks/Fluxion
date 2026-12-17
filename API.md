@@ -207,8 +207,8 @@ Slots:
 
 **`with-cell-lock (&body body)`** *(macro)* - Execute BODY while holding the cell graph lock.
 
-**`with-transaction (&body body)`** *(macro)* - Execute BODY within a transaction. All cell notifications are deferred
-and flushed in topological (height) order at the end, preventing glitches.
+**`with-transaction (&body body)`** *(macro)* - Batch writes in BODY. Settle computed dependencies and propagators
+before delivering coalesced watcher notifications. This is not rollback.
 Transactions nest: only the outermost transaction flushes.
 Thread-safe: the outermost transaction holds the cell graph lock.
 
@@ -225,6 +225,7 @@ Thread-safe: acquires the cell graph lock.
 **`connect (cell component &key (mode morph))`** - Connect CELL to COMPONENT so that changes auto-patch.
 When CELL's value changes, COMPONENT is re-rendered and a patch event
 is collected into *pending-events* (if bound).
+Transactions coalesce patches for the same component and mode.
 Returns the watcher entry (useful for later disconnection).
 
 **`disconnect (cell watcher)`** - Remove a previously connected watcher from CELL.
@@ -264,6 +265,8 @@ Thread-safe: acquires the cell graph lock.
 
 **`watch (cell fn &key target)`** - Register FN as a watcher on CELL.
 FN is called with (new-value old-value) whenever the cell changes.
+Inside a transaction, ordinary watchers receive the settled value and
+the first old value once per round, unless these compare equal.
 TARGET optionally references the downstream cell (for transaction scheduling).
 Thread-safe: acquires the cell graph lock.
 Returns the watcher entry.
@@ -272,7 +275,7 @@ Returns the watcher entry.
 
 **`*cell-lock*`** *(variable)* - Global recursive lock protecting the cell graph.
 
-**`*max-propagation-rounds*`** *(variable)* - Maximum number of flush iterations per transaction before signalling
+**`*max-propagation-rounds*`** *(variable)* - Maximum number of propagation and feedback rounds before signalling
 PROPAGATION-LIMIT-EXCEEDED.  Set to NIL to disable the cap (not recommended).
 
 **`*pending-events*`** *(variable)* - When bound to a list, cell-triggered watchers append SSE events here.
@@ -450,7 +453,8 @@ that returns a fresh component instance.
 
 **`session-user-roles (session)`** - List of role keywords for the authenticated user, e.g. (:admin :editor).
 
-**`start (app page-handler &key)`** - Start the Fluxion application server.
+**`start (app page-handler &key)`** - Start the Fluxion application server. FLUXION-APP accepts
+:PORT and :SERVER overrides, :ADDRESS (default 127.0.0.1) and :DEBUG (default T).
 
 **`stop (app)`** - Stop the Fluxion application server.
 
@@ -755,4 +759,3 @@ CLASS is the CSS class added to the error element (default: "field-error").
 Returns a list of SSE events suitable for returning from an action handler.
 
 ---
-

@@ -146,8 +146,7 @@
 (test concurrent-transaction-isolation
   "Computed cells derived from multiple sources see consistent state
 even when multiple threads write to the sources concurrently.
-This is the correct FRP pattern: observe via computed cells, not
-plain watchers, when you need multi-cell consistency."
+Exercise dependency tracking and transaction isolation together."
   (let* ((a (fluxion.cells:make-cell 0 :name "iso-a"))
          (b (fluxion.cells:make-cell 0 :name "iso-b"))
          (diff (fluxion.cells:make-computed

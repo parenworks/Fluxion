@@ -6,7 +6,7 @@ Fluxion is a framework for building reactive web UIs entirely in Common Lisp. Co
 
 The server owns the state. The browser follows instructions.
 
-The reactive layer is called Lattice. Cells hold values, computed cells derive from them automatically, and propagators wire up bidirectional constraints. Transactions guarantee glitch-free propagation - you never see inconsistent intermediate state. If you know the Radul/Sussman propagator work, that is the lineage. If you don't, it means your components react to state changes without you wiring every update by hand.
+The reactive layer is called Lattice. Cells hold values, computed cells derive from them automatically, and propagators wire up bidirectional constraints. Use `with-transaction` to batch related writes so components render settled values. If you know the Radul/Sussman propagator work, that is the lineage. If you don't, it means your components react to state changes without you wiring every update by hand.
 
 ## Core Ideas
 
@@ -37,6 +37,21 @@ The reactive layer is called Lattice. Cells hold values, computed cells derive f
 ;; Colour picker (bidirectional propagators, live sliders)
 (fluxion.examples.colour-picker:start-colour-picker :port 5222)
 ```
+
+## Running the tests
+
+With Quicklisp, the checkout visible to ASDF and the native dependencies
+(including libev for Woo) available, run:
+
+```lisp
+(ql:quickload "fluxion/tests")
+(asdf:test-system "fluxion")
+```
+
+This runs the FiveAM suites, including real local HTTP and SSE traffic.
+The integration tests generate `static/fluxion.js`. A failure signals an
+error, so a non-interactive SBCL job exits unsuccessfully. For just the
+ordering regressions use `(fiveam:run! 'fluxion.tests::transactions-suite)`.
 
 ## Architecture
 
@@ -97,7 +112,7 @@ Slot options:
 - **`:cell t`** - back the slot with a reactive cell. The accessor reads/writes through `cell-value`.
 - **`:initform value`** - initial value for the cell (or plain slot).
 - **`:accessor name`** - generate reader and writer functions.
-- **`:test fn`** - equality test for the cell (default is `eql`). The cell only notifies watchers if the new value is different.
+- **`:test fn`** - equality test for the cell (default is `equal`). The cell only notifies watchers if the new value is different.
 
 ### The manual way: defclass + defmethod
 
@@ -222,6 +237,11 @@ Options on `make-fluxion-app`:
 - **`:session-ttl 3600`** - seconds before idle sessions expire (default 1 hour).
 - **`:reaper-interval 60`** - how often the background reaper checks for expired sessions.
 - **`:request-log t`** - structured request logging to `*standard-output*`. Set to `nil` to disable.
+
+Both Clack handlers load with `fluxion`, including `clack-handler-hunchentoot`.
+No additional runtime Quickload is needed to select `:hunchentoot`.
+On `start`, `:port` and `:server` override the app settings. The `:address`
+and `:debug` arguments go to Clack and default to `"127.0.0.1"` and `t`.
 
 Every app exposes `GET /health` automatically (no session required) returning JSON with uptime, session count, SSE connection count, and server backend. See [DEPLOYMENT.md](DEPLOYMENT.md) for production setup.
 
@@ -507,12 +527,15 @@ Connect input cells to output cells through a function. They support bidirection
 
 In a dependency diamond (A feeds B and C, both feed D), changing A without a transaction causes D to recompute twice - once with B updated but C stale, then again when C catches up. That first recomputation is a glitch. D sees state that never should have existed.
 
-Lattice solves this with height-based topological scheduling:
+Use `with-transaction` around related source writes. The outermost transaction
+marks affected paths before running computed cells. It visits them in height
+order and settles pending inputs on demand when a computation switches branches.
+An unchanged intermediate value does not force its descendants to run.
 
-- Every cell tracks its height in the dependency graph. Base cells are 0, computed cells are `max(dependency heights) + 1`.
-- `with-transaction` defers all downstream notifications into a priority queue.
-- When the transaction commits, the queue is flushed in height order - lowest first. All cells at the same level update before anything above them recomputes.
-- Each cell recomputes at most once per transaction (deduplication).
+For the deeper diamond in [issue #1](https://github.com/parenworks/Fluxion/issues/1),
+`A -> B -> D -> F` and `A -> C -> E -> F`, the join F runs once with both new
+inputs. This also holds if the left path is shorter, even `A -> F`. Sorting
+only the cells already queued at the start of a round would miss that case.
 
 ```lisp
 (let* ((a (fluxion.cells:make-cell 1))
@@ -533,7 +556,18 @@ Lattice solves this with height-based topological scheduling:
   ;; D saw (30 103) exactly once
 ```
 
-Transactions nest. Inner transactions are absorbed by the outermost - no flush happens until the outer one completes. Propagators use transactions internally, so propagator output writes are always glitch-free.
+Transactions nest. Source writes are visible inside the body, but derived
+values may still be old until the outermost body returns. This is batching,
+not rollback. Validate inputs before writing and keep computed thunks and
+render methods free of side effects.
+
+Ordinary watchers receive `(final-value original-value)` once per settled
+round, or no call for a net-zero change. Multi-input propagators are queued
+once per round. Feedback writes may require additional rounds, bounded by
+`fluxion.cells:*max-propagation-rounds*`. Acyclic computed graphs do not
+spend one round per level. Connected slots sharing a component and patch mode
+produce a single patch after feedback settles. Unbatched writes retain their
+immediate notifications.
 
 You can also batch multiple source cell changes into a single transaction:
 

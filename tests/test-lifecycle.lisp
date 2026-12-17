@@ -150,7 +150,8 @@
               (list (format nil "<html><body>~A</body></html>"
                             (fluxion.components:render
                              (fluxion.server:session-component
-                              session "lifecycle-widget")))))))
+                              session "lifecycle-widget"))))))
+      :debug nil :address "127.0.0.1")
     (unwind-protect
          (progn
            (sleep 0.3)

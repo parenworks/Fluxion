@@ -175,3 +175,110 @@
     (setf (fluxion.cells:cell-value input) 5)
     ;; derived = 3 * (2 * 5) = 30
     (is (= 30 (fluxion.cells:cell-value derived)))))
+
+(test diamond-path-lengths
+  "Issue #1, then a shorter left path and a direct edge to the join."
+  (dolist (left-depth '(2 1 0))
+    (let* ((a (fluxion.cells:make-cell 1))
+           (calls 0)
+           (observed nil))
+      (labels ((step-cell (input)
+                 (fluxion.cells:make-computed
+                  (lambda () (1+ (fluxion.cells:cell-value input)))))
+               (path (depth)
+                 (if (zerop depth) a (step-cell (path (1- depth))))))
+        (let* ((left (path left-depth))
+               (right (path 2))
+               (join (fluxion.cells:make-computed
+                      (lambda ()
+                        (incf calls)
+                        (list (fluxion.cells:cell-value left)
+                              (fluxion.cells:cell-value right))))))
+          (fluxion.cells:watch join (lambda (new old) (push (list old new) observed)))
+          (setf calls 0)
+          (fluxion.cells:with-transaction
+            (setf (fluxion.cells:cell-value a) 10))
+          (is (= 1 calls))
+          (is (equal (list (list (list (1+ left-depth) 3)
+                                 (list (+ 10 left-depth) 12)))
+                     observed)))))))
+
+(test transaction-switches-to-a-deeper-dependency
+  "The old height cannot predict which branch the thunk will choose."
+  (let* ((switch (fluxion.cells:make-cell nil))
+         (source (fluxion.cells:make-cell 1))
+         (a (fluxion.cells:make-computed (lambda () (1+ (fluxion.cells:cell-value source)))))
+         (b (fluxion.cells:make-computed (lambda () (1+ (fluxion.cells:cell-value a)))))
+         (seen nil)
+         (choice (fluxion.cells:make-computed
+                  (lambda ()
+                    (when (fluxion.cells:cell-value switch)
+                      (let ((value (fluxion.cells:cell-value b)))
+                        (push value seen)
+                        value))))))
+    (fluxion.cells:with-transaction
+      (setf (fluxion.cells:cell-value source) 10
+            (fluxion.cells:cell-value switch) t))
+    (is (equal '(12) seen))
+    (is (= 3 (fluxion.cells:cell-height choice)))
+    (setf (fluxion.cells:cell-value source) 20)
+    (is (= 22 (fluxion.cells:cell-value choice)))))
+
+(test transaction-watchers-observe-a-settled-graph
+  (let* ((a (fluxion.cells:make-cell 0))
+         (b (fluxion.cells:make-cell 1))
+         (sum (fluxion.cells:make-computed
+               (lambda () (+ (fluxion.cells:cell-value a) (fluxion.cells:cell-value b)))))
+         (observations nil))
+    (fluxion.cells:watch a
+      (lambda (new old)
+        (push (list old new (fluxion.cells:cell-value sum)) observations)))
+    (fluxion.cells:with-transaction
+      (setf (fluxion.cells:cell-value a) 1)
+      (fluxion.cells:with-transaction (setf (fluxion.cells:cell-value a) 2))
+      (setf (fluxion.cells:cell-value b) 8)
+      (is (null observations)))
+    (is (equal '((0 2 10)) observations))
+    (fluxion.cells:with-transaction
+      (setf (fluxion.cells:cell-value a) 3
+            (fluxion.cells:cell-value a) 2))
+    (is (= 1 (length observations)))))
+
+(test transaction-batches-propagator-inputs
+  (let* ((a (fluxion.cells:make-cell 1))
+         (b (fluxion.cells:make-cell 2))
+         (out (fluxion.cells:make-cell 0))
+         (calls nil)
+         (observations nil))
+    (fluxion.cells:make-propagator
+     :inputs (list a b) :outputs (list out)
+     :fn (lambda (x y) (push (list x y) calls) (+ x y)))
+    (setf calls nil)
+    (fluxion.cells:watch out (lambda (new old) (push (list old new) observations)))
+    (fluxion.cells:with-transaction
+      (setf (fluxion.cells:cell-value a) 10
+            (fluxion.cells:cell-value b) 20))
+    (is (equal '((10 20)) calls))
+    (is (equal '((3 30)) observations))))
+
+(test transaction-equal-intermediate-prunes-downstream-work
+  (let* ((source (fluxion.cells:make-cell 1))
+         (parity (fluxion.cells:make-computed
+                  (lambda () (oddp (fluxion.cells:cell-value source)))))
+         (calls 0)
+         (child (fluxion.cells:make-computed
+                 (lambda () (incf calls) (not (fluxion.cells:cell-value parity))))))
+    (fluxion.cells:with-transaction (setf (fluxion.cells:cell-value source) 3))
+    (is (= calls 1))
+    (is (not (fluxion.cells:cell-value child)))))
+
+(test transaction-feedback-uses-distinct-notification-rounds
+  (let ((source (fluxion.cells:make-cell nil))
+        (log nil))
+    (fluxion.cells:watch source (lambda (new old) (push (list old new) log)))
+    (fluxion.cells:watch source
+      (lambda (new old)
+        (declare (ignore old))
+        (when (eql new 1) (setf (fluxion.cells:cell-value source) 2))))
+    (fluxion.cells:with-transaction (setf (fluxion.cells:cell-value source) 1))
+    (is (equal '((1 2) (nil 1)) log))))

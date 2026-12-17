@@ -7,6 +7,7 @@
   :author "Glenn Thompson"
   :licence "MIT"
   :description "A Common Lisp framework for live, server-driven reactive web interfaces built around CLOS."
+  :in-order-to ((test-op (test-op "fluxion/tests")))
   :depends-on ("alexandria"
                "spinneret"
                "clack"
@@ -16,6 +17,7 @@
                "ironclad"
                "bordeaux-threads"
                "hunchentoot"
+               "clack-handler-hunchentoot"
                "clack-handler-woo"
                "cl-ppcre")
   :serial t
@@ -47,6 +49,9 @@
   :version "0.1.0"
   :description "Test suite for Fluxion."
   :depends-on ("fluxion" "fluxion/client" "fiveam" "dexador" "usocket")
+  :perform (test-op (op system)
+             (unless (uiop:symbol-call :fluxion.tests :run-all-tests)
+               (error "Fluxion regression suite failed.")))
   :serial t
   :components
   ((:module "tests"

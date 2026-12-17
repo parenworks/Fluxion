@@ -154,6 +154,25 @@
     (is (search "Test" html))
     (is (search "0" html))))
 
+(fluxion.components:defcomponent transaction-pair
+  :id "transaction-pair"
+  :slots ((left :cell t :initform 0 :accessor pair-left)
+          (right :cell t :initform 0 :accessor pair-right))
+  :render (format nil "<div id=\"transaction-pair\">~D/~D</div>"
+                  (pair-left self) (pair-right self)))
+
+(test transaction-produces-one-settled-component-patch
+  (let ((pair (make-instance 'transaction-pair))
+        (fluxion.cells:*pending-events* (list nil)))
+    (fluxion.cells:with-transaction
+      (setf (pair-left pair) 4 (pair-right pair) 7)
+      (is (null (fluxion.cells:drain-pending-events))))
+    (let ((events (fluxion.cells:drain-pending-events)))
+      (is (= 1 (length events)))
+      (is (equal "<div id=\"transaction-pair\">4/7</div>"
+                 (cdr (assoc "fragment" (fluxion.protocol:event-data (first events))
+                             :test #'equal)))))))
+
 (test defcomponent-cell-triggers-patch
   "Changing a cell-backed slot collects a patch event."
   (let ((c (make-instance 'test-counter))
