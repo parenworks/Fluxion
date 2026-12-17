@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+set -eu
+if (( $# == 0 )); then set -- sbcl --non-interactive; fi
+exec bwrap --die-with-parent --unshare-net --ro-bind / / --dev /dev \
+  --proc /proc --tmpfs /tmp --setenv XDG_CACHE_HOME /tmp/cache \
+  --tmpfs "$PWD/static" "$@" --eval '(require :asdf)' \
+  --eval '(push (truename "./") asdf:*central-registry*)' \
+  --eval '(asdf:load-system "fluxion/examples")' \
+  --eval '(unwind-protect
+              (progn
+                (fluxion.examples.counter:start-counter :port 24001)
+                (uiop:run-program (list "env" "HOME=/tmp" "XDG_CONFIG_HOME=/tmp/config"
+                                        "node" "tools/browser.cjs")
+                                  :output t :error-output t))
+            (fluxion.examples.counter:stop-counter))'

@@ -183,7 +183,7 @@ Slots:
 
 ### Generic Functions
 
-**`cell-height (cell)`** - Topological height of the cell. 0 for base cells, max(dependency heights) + 1 for computed cells. Used for transaction ordering.
+**`cell-height (cell)`** - Graph height for inspection: 0 for base cells, max(dependency heights) + 1 for computed cells.
 
 **`cell-name (cell)`** - Optional name (string or symbol) for debugging and print representation.
 
@@ -255,7 +255,7 @@ in propagator cycles that converge to irrational fixed points.
 
 **`recompute (computed)`** - Recalculate COMPUTED's value by running its thunk.
 Discovers dependencies via *tracking-reads* and rewires watchers.
-Updates height to max(dep heights) + 1 for topological ordering.
+Updates height to max(dep heights) + 1 for graph inspection.
 
 **`remove-propagator (propagator)`** - Remove the propagator's watchers from its input cells.
 
@@ -274,6 +274,9 @@ Returns the watcher entry.
 ### Variables
 
 **`*cell-lock*`** *(variable)* - Global recursive lock protecting the cell graph.
+
+**`*implicit-transactions*`** *(variable)* - When true, a single source write settles the graph before notifying watchers.
+Bind to NIL for the legacy immediate, possibly glitching propagation order.
 
 **`*max-propagation-rounds*`** *(variable)* - Maximum number of propagation and feedback rounds before signalling
 PROPAGATION-LIMIT-EXCEEDED.  Set to NIL to disable the cap (not recommended).
@@ -331,6 +334,7 @@ Slots:
 - **`started-at`** - Universal time when the server was started.
 - **`request-log`** - When non-nil, log every request to *standard-output*.
 - **`middleware`** - List of middleware-entry structs applied at start time.
+- **`parameter-keys`**
 - **`session-store`** - Pluggable session store for persistence. Default is in-memory only.
 
 ### Class: `fluxion-error`
@@ -556,11 +560,17 @@ ALLOWED-METHODS: list of HTTP method strings.
 ALLOWED-HEADERS: list of header name strings.
 MAX-AGE: preflight cache duration in seconds (default 86400).
 
-**`make-fluxion-app (&key (port 5000) static-dir (session-ttl 3600) (reaper-interval 60) (server woo) (request-log
-                                                                                  t))`** - Create a new Fluxion application instance.
+**`make-fluxion-app (&key (port 5000) static-dir (session-ttl 3600) (parameter-keys keyword) (session-store
+                                                                         (make-instance
+                                                                          'memory-session-store)) (reaper-interval
+                                                                                                   60) (server
+                                                                                                        woo) (request-log
+                                                                                                              t))`** - Create a new Fluxion application instance.
 SERVER is the Clack backend: :woo (default) or :hunchentoot.
 Woo uses libev for async I/O. Install libev-dev to use it.
 REQUEST-LOG: when non-nil (default T), logs every request.
+PARAMETER-KEYS: :KEYWORD for legacy actions, :STRING for literal JSON keys.
+SESSION-STORE selects a store for explicit persistence operations.
 Middleware is added after creation via ADD-MIDDLEWARE.
 
 **`make-rate-limiter (&key (requests-per-second 10) (burst 20) (key-fn nil))`** - Return a middleware that rate-limits requests using a token bucket.
@@ -981,6 +991,130 @@ The last keyword arguments :category and :data are extracted if present.
 
 ---
 
+## Config - application settings and environments
+
+Package: `fluxion.config`
+
+### Macros
+
+**`define-section (section &body defaults)`** *(macro)* - Define a configuration section with default values.
+SECTION is a keyword. DEFAULTS are (key value) pairs.
+
+  (define-section :database
+    (:host "localhost")
+    (:port 5432))
+
+### Functions
+
+**`all-values ()`** - Return a plist of (section . alist) for all sections.
+
+**`environment-config-path (base-dir &optional (env *environment*))`** - Return the config file path for ENV under BASE-DIR.
+E.g. (environment-config-path "config/") => "config/development.lisp"
+
+**`get (section key &optional default)`** - Get a configuration value. Falls back to section default, then DEFAULT.
+
+**`load-file (path)`** - Load configuration from a Lisp file.
+The file should contain s-expressions of the form:
+  (:section-name (:key1 value1) (:key2 value2) ...)
+
+**`reset (section key)`** - Reset a single key to its default value.
+
+**`reset-all ()`** - Reset all sections to their defaults.
+
+**`reset-section (section)`** - Reset all keys in SECTION to their defaults.
+
+**`save ()`** - Save configuration to *config-path*. Signals an error if no path is set.
+
+**`save-to (path)`** - Save the current configuration to PATH.
+
+**`section-defaults (section)`** - Return the default alist for SECTION.
+
+**`section-keys (section)`** - Return a list of key names for SECTION.
+
+**`section-values (section)`** - Return the current values alist for SECTION.
+
+**`sections ()`** - Return a list of all defined section names.
+
+**`set (section key value)`** - Set a configuration value. Fires *on-change* if the value changes.
+
+**`undefine-section (section)`** - Remove a configuration section and its values.
+
+### Variables
+
+**`*config-path*`** *(variable)* - Path to the current configuration file. NIL means no persistence.
+
+**`*environment*`** *(variable)* - Current environment name. Used to resolve config file paths.
+
+**`*on-change*`** *(variable)* - Hook function called after a value changes.
+Receives (section key old-value new-value).
+
+---
+
+## API - endpoints and response formats
+
+Package: `fluxion.api`
+
+### Macros
+
+**`define-api (router method pattern lambda-list &body body)`** *(macro)* - Define an API endpoint with a body.
+LAMBDA-LIST is (params) or (params &key auth rate-limit).
+
+Example:
+  (define-api *router* :get "/api/users" (params)
+    (list :users (fetch-all-users)))
+
+  (define-api *router* :post "/api/users" (params &key auth)
+    :auth t
+    (let ((name (cdr (assoc :name params))))
+      (create-user name)
+      (list :created t :name name)))
+
+### Functions
+
+**`encode-json (data)`** - Encode DATA as a JSON string. DATA can be a plist, alist, hash table, or atom.
+
+**`encode-sexp (data)`** - Encode DATA as a readable s-expression string.
+
+**`endpoint (router method pattern handler &key guard name (auth nil auth-p) rate-limit)`** - Register an API endpoint on ROUTER.
+METHOD is :get, :post, :put, :delete, or :any.
+PATTERN is a URL path like "/api/users/:id".
+HANDLER is a function (params) -> data, where params is an alist merging
+  path parameters, query parameters, and JSON body fields.
+  The return value is automatically serialized.
+GUARD is an optional guard function (session) -> response-or-nil.
+AUTH if T requires the session to be authenticated.
+RATE-LIMIT is an optional rate limit name (for fluxion.rate integration).
+
+**`error-response (message &key (status 400) (code nil))`** - Create a JSON error response.
+
+**`json-response (data &key (status 200) (headers nil))`** - Create a JSON response from DATA.
+
+**`not-found-response (&optional (message not found))`** - Create a 404 JSON response.
+
+**`parse-query-params (query-string)`** - Parse a URL query string into an alist of (name . value) pairs.
+
+**`request-accepts-json-p (env)`** - Return T if the request Accept header includes application/json.
+
+**`request-content-type (env)`** - Return the Content-Type of the request.
+
+**`request-json-body (env)`** - Parse the request body as JSON. Returns a decoded Lisp structure or NIL.
+
+**`request-param (env name)`** - Get a query parameter by NAME from the Clack ENV.
+
+**`sexp-response (data &key (status 200) (headers nil))`** - Create an s-expression response from DATA.
+
+**`success-response (&optional data)`** - Create a success JSON response.
+
+### Variables
+
+**`*auth-failure-response*`** *(variable)* - Default response when authentication fails.
+
+**`*default-format*`** *(variable)* - Default response format. :json or :sexp.
+
+**`*require-auth*`** *(variable)* - When T, API endpoints require authentication by default.
+
+---
+
 ## Client - Parenscript runtime compilation
 
 Package: `fluxion.client`
@@ -1176,6 +1310,11 @@ IF-EXISTS is :error (default) or :ignore.
 
 **`%empty (backend name)`** - Remove all records from collection NAME.
 
+**`%ensure-index (backend collection index-name fields &key unique method)`** - Create an index on COLLECTION named INDEX-NAME covering FIELDS if it does
+not already exist. UNIQUE, if T, creates a unique index. METHOD is a
+backend-specific index type string (e.g. "GIN" for PostgreSQL full-text
+search). Implementations must be idempotent.
+
 **`%execute-transaction (backend thunk)`** - Execute THUNK within a database transaction.
 Commits on normal return, rolls back on error.
 
@@ -1195,8 +1334,19 @@ AMOUNT: max records to return.
 SORT: list of (field . :asc/:desc) pairs.
 UNIQUE: if T, return only distinct records.
 
+**`%select-query (backend sql params)`** - Execute a parameterised SQL SELECT string SQL with PARAMS and return
+a list of string-keyed alists, one per row.  Use only when the query DSL
+cannot express the required predicate (e.g. full-text search operators).
+PARAMS is a list of values bound to positional placeholders ($1, $2, ...).
+
 **`%update (backend collection query data &key skip amount sort)`** - Update records in COLLECTION matching QUERY with DATA.
 DATA is an alist of field-value pairs to set.
+
+**`%update-expr (backend collection query data)`** - Update COLLECTION records matching QUERY using DATA, where each element
+of DATA is (field-name . value).  Value may be a literal or a cons
+(:expr "sql-expression") to embed a raw SQL fragment in the SET clause.
+Only literal values are passed as query parameters; :expr values are
+inlined verbatim.  Use with care: :expr strings must be trusted content.
 
 **`collection-error-name (condition)`**
 
@@ -1232,6 +1382,10 @@ Commits on normal return, rolls back on error.
 
 ### Functions
 
+**`after-commit (function)`** - Queue a zero-argument function inside DB:WITH-TRANSACTION.
+Callbacks run in registration order after a successful commit, outside
+the backend lock. Errors propagate after commit; delivery is not durable.
+
 **`alter (name structure)`** - Alter collection NAME to match STRUCTURE.
 Adds missing columns. Does not remove existing columns.
 
@@ -1265,6 +1419,12 @@ Example: (db:delete-by-id "tracks" 7)
 **`ensure-id (value)`** - Coerce VALUE to a database ID (positive integer).
 Accepts integers and strings containing integers.
 
+**`ensure-index (collection index-name fields &key unique method)`** - Create an index on COLLECTION named INDEX-NAME covering FIELDS if it does not exist.
+FIELDS is a list of field name symbols or strings.
+UNIQUE, if T, creates a UNIQUE index.
+METHOD is a backend-specific type string (e.g. "GIN" for PostgreSQL).
+Safe to call on every restart; existing indexes are left untouched.
+
 **`exists-p (collection query)`** - Return T if at least one record in COLLECTION matches QUERY.
 Example: (db:exists-p "users" (db:query (:= email "a@b.com")))
 
@@ -1287,8 +1447,17 @@ Example: (db:select "users" (db:query (:= name "Alice")))
 
 **`select-one (collection query &key fields)`** - Select a single record from COLLECTION matching QUERY, or NIL.
 
+**`select-query (sql &optional params)`** - Execute a parameterised SQL SELECT string SQL with optional PARAMS list.
+Returns a list of string-keyed alists, one per row.
+Use only when the query DSL cannot express the required predicate.
+
 **`update (collection query data &key skip amount sort)`** - Update records in COLLECTION matching QUERY with DATA (alist).
 Example: (db:update "users" (db:query (:= _id 1)) '(("role" . "admin")))
+
+**`update-expr (collection query data)`** - Update COLLECTION records matching QUERY using DATA.
+Each element of DATA is (field-name . value).
+Use (:expr "sql") as the value to inline a SQL expression verbatim.
+Example: (db:update-expr "posts" q '(("search_vector" . (:expr "to_tsvector('english', \"body\")"))))
 
 ### Variables
 
@@ -1510,6 +1679,12 @@ Slots:
 
 **`make-db-session-store (backend &key (collection fluxion_sessions))`** - Create a database-backed session store.
 BACKEND is a connected fluxion.db backend instance.
+
+**`persist-session (app session)`** - Write a single session to the app's session store.
+
+**`restore-sessions (app)`** - Load persisted sessions into the app's in-memory session table.
+Call once after registering factories, before accepting requests.
+Per-session components are recreated from factories.
 
 ---
 

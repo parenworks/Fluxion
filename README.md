@@ -23,6 +23,11 @@ Beyond the reactive UI, Fluxion provides the full application stack as modular A
 
 ## Quick Start
 
+Read the [architecture](ARCHITECTURE.org) and [Lattice semantics](LATTICE.org)
+for the framework boundaries, behavioural guarantees and design trade-offs.
+For reactive computation without the web stack, load
+`(ql:quickload "fluxion/lattice")` and use `fluxion.cells` or `fluxion.lattice`.
+
 ```lisp
 ;; Load the system
 (ql:quickload :fluxion/examples)
@@ -54,6 +59,30 @@ This runs the FiveAM suites, including real local HTTP and SSE traffic.
 The integration tests generate `static/fluxion.js`. A failure signals an
 error, so a non-interactive SBCL job exits unsuccessfully. For just the
 ordering regressions use `(fiveam:run! 'fluxion.tests::transactions-suite)`.
+
+For SQLite and optional services, load `fluxion/db-tests` and run
+`(asdf:test-system "fluxion/db-tests")`. For standalone measurements, load
+`fluxion/lattice` and `(load "tools/benchmark-lattice.lisp")`.
+
+The following checks require Linux, Bash, SBCL, bubblewrap and locally
+available ASDF dependencies. Run from the repository root, outside `/tmp`.
+They use private network namespaces and temporary writable filesystems.
+Preload the systems you intend to test before entering the offline sandbox.
+
+```bash
+tools/test-postgres                      # initdb, pg_ctl and createdb on PATH
+tools/test-browser                       # Node, playwright-core and Chromium
+STRATA=/path/to/strata tools/test-postgres    # also run Strata database suites
+PROJECTS=/path/to/checkouts STRATA=/path/to/strata tools/test-downstream
+```
+
+`PROJECTS` defaults to the parent of this checkout. Downstream checks use
+the committed HEADs of `cloak`, `switchyard`, `Observatory`, `sleevenotes.cc`
+and `Strata`. Point `STRATA` at the checkout with the literal field-name
+opt-in. For the browser check, make `playwright-core` resolvable by Node
+(e.g. via `NODE_PATH`), and set `CHROMIUM` if not `/usr/bin/chromium`.
+The scripts also accept a custom non-interactive SBCL invocation as arguments.
+See the [test matrix](ARCHITECTURE.org#compatibility-and-release-gates).
 
 ## Architecture
 
@@ -463,13 +492,17 @@ Fluxion includes a database abstraction layer with SQLite and PostgreSQL backend
 `fluxion/session-db` persists sessions to the database so they survive server restarts:
 
 ```lisp
-(ql:quickload :fluxion/session-db)
+(ql:quickload '(:fluxion/db-sqlite :fluxion/session-db))
 
 (let* ((backend (fluxion.db.sqlite:make-sqlite-backend :database "app.db"))
        (store (fluxion.session.db:make-db-session-store backend)))
+  (fluxion.db:connect backend)
   (fluxion.server:store-setup store)
-  (make-fluxion-app :session-store store))
+  (fluxion.server:make-fluxion-app :session-store store))
 ```
+
+Persistence is explicit. See the [session guide](GUIDE.md#session-persistence)
+for the required save and restore calls.
 
 ## Ban System
 
@@ -671,11 +704,13 @@ Connect input cells to output cells through a function. They support bidirection
 
 ### Transactions (glitch-free propagation)
 
-In a dependency diamond (A feeds B and C, both feed D), changing A without a transaction causes D to recompute twice - once with B updated but C stale, then again when C catches up. That first recomputation is a glitch. D sees state that never should have existed.
+In a dependency diamond (A feeds B and C, both feed D), plain immediate
+delivery can cause D to see one new input and one stale input. Single cell
+writes now settle the graph automatically before returning.
 
 Use `with-transaction` around related source writes. The outermost transaction
-marks affected paths before running computed cells. It visits them in height
-order and settles pending inputs on demand when a computation switches branches.
+marks affected paths before running computed cells. It visits them in discovery
+order and settles pending inputs on demand, including after a branch switch.
 An unchanged intermediate value does not force its descendants to run.
 
 For the deeper diamond in [issue #1](https://github.com/parenworks/Fluxion/issues/1),
@@ -692,14 +727,12 @@ only the cells already queued at the start of a round would miss that case.
        (d (fluxion.cells:make-computed
            (lambda () (list (fluxion.cells:cell-value b)
                             (fluxion.cells:cell-value c))))))
-  ;; Without transaction: D fires twice (glitch)
+  ;; Implicit transaction: D sees (20 102) once.
   (setf (fluxion.cells:cell-value a) 2)
-  ;; D saw (10 102) then (20 102)
-
-  ;; With transaction: D fires once, consistent
   (fluxion.cells:with-transaction
+    (setf (fluxion.cells:cell-value a) 99)
     (setf (fluxion.cells:cell-value a) 3))
-  ;; D saw (30 103) exactly once
+  (fluxion.cells:cell-value d)) ; (30 103), no intermediate patch
 ```
 
 Transactions nest. Source writes are visible inside the body, but derived
@@ -712,8 +745,9 @@ round, or no call for a net-zero change. Multi-input propagators are queued
 once per round. Feedback writes may require additional rounds, bounded by
 `fluxion.cells:*max-propagation-rounds*`. Acyclic computed graphs do not
 spend one round per level. Connected slots sharing a component and patch mode
-produce a single patch after feedback settles. Unbatched writes retain their
-immediate notifications.
+produce a single patch after feedback settles. Code that needs the old
+intermediate notifications can dynamically bind
+`fluxion.cells:*implicit-transactions*` to `nil` during migration.
 
 You can also batch multiple source cell changes into a single transaction:
 

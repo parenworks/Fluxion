@@ -8,7 +8,9 @@
 ;;;;   (ql:quickload '(:fluxion :fluxion/client
 ;;;;                   :fluxion/db-sqlite :fluxion/rdb
 ;;;;                   :fluxion/session-db :fluxion/user :fluxion/auth
-;;;;                   :fluxion/ban :fluxion/rate))
+;;;;                   :fluxion/ban :fluxion/rate :fluxion/cache :fluxion/mail
+;;;;                   :fluxion/profile :fluxion/log :fluxion/config :fluxion/api
+;;;;                   :fluxion/hooks :fluxion/migrate))
 ;;;;   (load "tools/generate-docs.lisp")
 ;;;;   (fluxion.docs:generate)
 
@@ -25,7 +27,7 @@
 (defparameter *packages-to-document*
   '("FLUXION.COMPONENTS" "FLUXION.CELLS" "FLUXION.SERVER"
     "FLUXION.EVENTS" "FLUXION.PROTOCOL" "FLUXION.RENDER"
-    "FLUXION.VALIDATION" "FLUXION.HOOKS" "FLUXION.LOG"
+    "FLUXION.VALIDATION" "FLUXION.HOOKS" "FLUXION.LOG" "FLUXION.CONFIG" "FLUXION.API"
     "FLUXION.CLIENT" "FLUXION"
     "FLUXION.DB" "FLUXION.DB.QUERY" "FLUXION.DB.MODEL"
     "FLUXION.RDB" "FLUXION.SESSION.DB"
@@ -45,6 +47,8 @@
     ("FLUXION.VALIDATION" . "Validation - server-side form validation")
     ("FLUXION.HOOKS" . "Hooks - inter-module event communication with triggers, priorities, and switches")
     ("FLUXION.LOG" . "Log - structured logging with categories and levels")
+    ("FLUXION.CONFIG" . "Config - application settings and environments")
+    ("FLUXION.API" . "API - endpoints and response formats")
     ("FLUXION.CLIENT" . "Client - Parenscript runtime compilation")
     ("FLUXION" . "Umbrella Package (fluxion / fx) - re-exports key symbols")
     ("FLUXION.DB" . "Database - backend protocol, connection management, collection CRUD, query DSL")
@@ -364,7 +368,7 @@ Returns a list of (js-name params docstring) tuples."
   (format stream "### Signals~%~%")
   (format stream "Signals are client-side reactive state that persist across morphs ")
   (format stream "and are automatically included in POST request bodies.~%~%")
-  (format stream "---~%~%"))
+  (format stream "---~%"))
 
 ;;; -------------------------------------------------------
 ;;; Public API

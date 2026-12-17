@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Run from Fluxion's root with dependencies already available to ASDF.
+set -eu
+export PROJECTS=${PROJECTS:-$(dirname "$PWD")}
+export STRATA=${STRATA:-$PROJECTS/Strata}
+exec bwrap --die-with-parent --unshare-net --ro-bind / / --dev /dev \
+  --proc /proc --tmpfs /tmp --setenv XDG_CACHE_HOME /tmp/cache \
+  --setenv XDG_DATA_HOME /tmp/data --setenv XDG_CONFIG_HOME /tmp/config \
+  bash -seu -o pipefail -- "$@" <<'SCRIPT'
+if (( $# == 0 )); then set -- sbcl --non-interactive; fi
+mkdir /tmp/fluxion
+cp -R fluxion.asd src db client examples static tools /tmp/fluxion/
+cd /tmp/fluxion
+for name in cloak switchyard Observatory sleevenotes.cc Strata; do
+  repo=$PROJECTS/$name
+  if [[ $name == Strata ]]; then repo=$STRATA; fi
+  printf '%s %s\n' "$name" "$(git -C "$repo" rev-parse --short HEAD)"
+  mkdir /tmp/app-"$name"
+  git -C "$repo" archive HEAD | tar -xf - -C /tmp/app-"$name"
+  FLUXION_DOWNSTREAM=$name "$@" --load tools/downstream.lisp </dev/null
+done
+SCRIPT
