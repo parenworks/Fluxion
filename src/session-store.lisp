@@ -24,8 +24,8 @@
 
 (defgeneric store-session (store session)
   (:documentation
-   "Persist SESSION to the backing store. Called on session creation
-and periodically on mutation (touch, auth changes)."))
+   "Persist SESSION to the backing store. Automatic mode calls this
+after request dispatch, not on every in-memory mutation."))
 
 (defgeneric load-session (store session-id)
   (:documentation
@@ -35,8 +35,7 @@ Components and event queues are not restored (they are runtime-only)."))
 
 (defgeneric delete-session (store session-id)
   (:documentation
-   "Remove a session from the backing store.
-Called when a session is reaped or explicitly invalidated."))
+   "Remove a session from the backing store. Does not evict live sessions."))
 
 (defgeneric load-all-sessions (store)
   (:documentation

@@ -52,6 +52,42 @@
     (fluxion.server:store-setup store)
     (is (fluxion.db:collection-exists-p "fluxion_sessions"))))
 
+(test automatic-session-store-restart
+  "Dispatch through two fresh Clack handlers, without manual store calls."
+  (let* ((backend (fluxion.db.sqlite:make-sqlite-backend))
+         (store (fluxion.session.db:make-db-session-store backend))
+         (sid nil))
+    (fluxion.db:with-connection (backend)
+      (flet ((new-app () (fluxion.server:make-fluxion-app
+                          :session-persistence :automatic :session-store store
+                          :request-log nil)))
+        (let ((first (fluxion.server::make-clack-app
+                      (new-app)
+                      (lambda (app session env)
+                        (declare (ignore app env))
+                        (setf sid (fluxion.server:session-id session)
+                              (fluxion.server:session-user session) "Ada")
+                        '(200 nil ("ok"))))))
+          (funcall first (list :path-info "/"))
+          (is (equal "Ada" (fluxion.server:session-user
+                            (fluxion.server:load-session store sid)))))
+        (let* ((second (new-app))
+               (handler (fluxion.server::make-clack-app
+                         second
+                         (lambda (app session env)
+                           (declare (ignore app env))
+                           (is (equal "Ada" (fluxion.server:session-user session)))
+                           (setf (fluxion.server:session-user session) nil)
+                           '(200 nil ("ok"))))))
+          (funcall handler (list :path-info "/" :http-cookie
+                                 (format nil "fluxion-sid=~A" sid)))
+          (is (null (fluxion.server:session-user (fluxion.server:load-session store sid))))
+          (let ((session (gethash sid (fluxion.server:app-sessions second))))
+            (setf (fluxion.server:session-last-accessed-at session) 0)
+            (fluxion.server::save-request-session second session)
+            (is (= 1 (fluxion.server:reap-sessions second)))
+            (is (null (fluxion.server:load-session store sid)))))))))
+
 (test explicit-session-store-restart
   (with-session-store
     (let ((first (fluxion.server:make-fluxion-app :session-store store))

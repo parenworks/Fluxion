@@ -168,6 +168,8 @@
    #:stop-session-reaper
    #:app-request-log
    #:app-session-store
+   #:restore-sessions
+   #:serialize-session
    #:app-component-factories
    ;; Session store protocol
    #:store-session

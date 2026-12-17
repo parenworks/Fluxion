@@ -34,6 +34,9 @@ threads unblock and terminate cleanly. Returns the number reaped."
     ;; Close queues outside the session lock to avoid deadlock
     (dolist (q queues-to-close)
       (ignore-errors (close-event-queue q)))
+    (when (eq :automatic (app-session-persistence app))
+      (bt:with-lock-held ((app-session-store-lock app))
+        (gc-sessions (app-session-store app) ttl)))
     reaped))
 
 (defun start-session-reaper (app)

@@ -7,7 +7,11 @@ async function check() {
   try {
     const page = await browser.newPage();
     const errors = [];
-    page.on('pageerror', error => errors.push(error.message));
+    page.on('pageerror', error => { errors.push(error.message); console.error(error.message); });
+    page.on('console', message => {
+      if (message.text().includes('SSE')) console.log(message.text());
+    });
+    page.on('requestfailed', request => console.error(request.url(), request.failure()));
     page.setDefaultTimeout(8000);
     await page.goto('http://127.0.0.1:24001/');
     const counter = page.locator('#counter .count-display');

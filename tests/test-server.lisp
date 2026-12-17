@@ -4,6 +4,22 @@
 (in-package #:fluxion.tests)
 (in-suite server-suite)
 
+(test disconnected-stream-releases-queue
+  "A failed streaming writer must not continue to count as a subscriber."
+  (let* ((app (fluxion.server:make-fluxion-app :server :hunchentoot :request-log nil))
+         (handler (fluxion.server::make-clack-app app nil))
+         (stream (funcall handler (list :path-info "/sse")))
+         (session (first (alexandria:hash-table-values (fluxion.server:app-sessions app)))))
+    (is (= 1 (fluxion.server:app-sse-connection-count app)))
+    (fluxion.server:push-event session (fluxion.events:make-remove-event "#test"))
+    (funcall stream
+             (lambda (response)
+               (declare (ignore response))
+               (lambda (data &key close)
+                 (declare (ignore data))
+                 (unless close (error "Socket closed")))))
+    (is (zerop (fluxion.server:app-sse-connection-count app)))))
+
 (test action-parameter-contracts
   (let ((legacy (fluxion.server:make-fluxion-app))
         (literal (fluxion.server:make-fluxion-app :parameter-keys :string)))

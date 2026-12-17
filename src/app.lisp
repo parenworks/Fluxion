@@ -88,6 +88,10 @@
                    :reader app-parameter-keys
                    :initform :keyword
                    :type (member :keyword :string))
+   (session-persistence :initarg :session-persistence :initform :manual
+                        :reader app-session-persistence)
+   (session-store-lock :initform (bt:make-lock "fluxion-session-store")
+                       :reader app-session-store-lock)
    (session-store :initarg :session-store
                   :accessor app-session-store
                   :initform (make-instance 'memory-session-store)
@@ -104,18 +108,24 @@
 (defun make-fluxion-app (&key (port 5000) static-dir (session-ttl 3600)
                              (parameter-keys :keyword)
                              (session-store (make-instance 'memory-session-store))
+                             (session-persistence :manual)
                              (reaper-interval 60) (server :woo) (request-log t))
   "Create a new Fluxion application instance.
 SERVER is the Clack backend: :woo (default) or :hunchentoot.
 Woo uses libev for async I/O. Install libev-dev to use it.
 REQUEST-LOG: when non-nil (default T), logs every request.
 PARAMETER-KEYS: :KEYWORD for legacy actions, :STRING for literal JSON keys.
-SESSION-STORE selects a store for explicit persistence operations.
+SESSION-PERSISTENCE :AUTOMATIC restores SESSION-STORE at startup, saves
+after request dispatch and collects expired records. Default :MANUAL.
 Middleware is added after creation via ADD-MIDDLEWARE."
   (check-type parameter-keys (member :keyword :string))
+  (check-type session-persistence (member :manual :automatic))
+  (when (and (eq session-persistence :automatic) (typep session-store 'memory-session-store))
+    (error "Automatic persistence requires a persistent session store."))
   (make-instance 'fluxion-app :port port :static-dir static-dir
                               :parameter-keys parameter-keys
                               :session-store session-store
+                              :session-persistence session-persistence
                               :session-ttl session-ttl
                               :reaper-interval reaper-interval
                               :server server
@@ -216,6 +226,38 @@ The event will be delivered to the browser via the EventSource stream."
 ;;; Session management (app-level)
 ;;; -------------------------------------------------------
 
+(defun mount-session (app session)
+  "Install runtime-only components on a new or restored session."
+  (maphash (lambda (id factory-fn)
+             (let ((component (funcall factory-fn)))
+               (setf (gethash id (session-components session)) component
+                     (component-session component) session)
+               (component-mounted component session)))
+           (app-component-factories app))
+  (setf (gethash (session-id session) (app-sessions app)) session))
+
+(defun restore-sessions (app)
+  "Restore active sessions before serving, without remounting existing sessions."
+  (let ((store (app-session-store app))
+        (ttl (app-session-ttl app))
+        (restored 0))
+    (store-setup store)
+    (gc-sessions store ttl)
+    (dolist (session (load-all-sessions store))
+      (unless (or (session-expired-p session ttl)
+                  (gethash (session-id session) (app-sessions app)))
+        (mount-session app session)
+        (incf restored)))
+    restored))
+
+(defun save-request-session (app session)
+  (when (eq :automatic (app-session-persistence app))
+    ;; Serialize storage with expiry, without holding the registry during I/O.
+    (bt:with-lock-held ((app-session-store-lock app))
+      (when (bt:with-lock-held ((app-session-lock app))
+              (eq session (gethash (session-id session) (app-sessions app))))
+        (store-session (app-session-store app) session)))))
+
 (defun get-or-create-session (app env)
   "Return (values session is-new-p). Creates a new session if needed.
 Ensures per-session component instances are created from factories."
@@ -228,14 +270,7 @@ Ensures per-session component instances are created from factories."
               (values existing nil))
             (let* ((new-sid (generate-session-id))
                    (session (make-instance 'session :id new-sid)))
-              ;; Create per-session component instances from factories
-              (maphash (lambda (id factory-fn)
-                         (let ((c (funcall factory-fn)))
-                           (setf (gethash id (session-components session)) c)
-                           (setf (component-session c) session)
-                           (component-mounted c session)))
-                       (app-component-factories app))
-              (setf (gethash new-sid (app-sessions app)) session)
+              (mount-session app session)
               (values session t)))))))
 
 ;;; -------------------------------------------------------

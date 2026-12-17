@@ -182,6 +182,8 @@ Returns a Clack response or NIL if the path is not an action route."
   "Build a Clack application function for APP.
 PAGE-HANDLER is a function of (app session env) that returns the initial
 HTML page response."
+  (when (eq :automatic (app-session-persistence app))
+    (restore-sessions app))
   (lambda (env)
     (let ((path (get-request-path env))
           (method (get-request-method env))
@@ -230,7 +232,9 @@ HTML page response."
                           ;; Hunchentoot finalize the response and corrupt
                           ;; the chunked stream the SSE writer is using.
                           (lambda (responder)
-                            (let ((writer (funcall responder
+                            (let ((last-touch (get-universal-time))
+                                  (interval (max 1 (floor (app-session-ttl app) 2)))
+                                  (writer (funcall responder
                                             '(200 (:content-type "text/event-stream"
                                                    :cache-control "no-cache"
                                                    :x-accel-buffering "no")))))
@@ -238,18 +242,21 @@ HTML page response."
                                        (unwind-protect
                                             (handler-case
                                                 (loop until (eq-closed-p queue) do
-                                                  (let ((events (dequeue-all-events queue :timeout 5)))
+                                                  (let ((events (dequeue-all-events queue :timeout (min 5 interval))))
                                                     (if events
                                                         (dolist (event events)
                                                           (funcall writer (format-sse-event event)))
-                                                        ;; Keep-alive: also touch session to prevent expiry
-                                                        (progn
-                                                          (touch-session session)
-                                                          (funcall writer
-                                                                   (format nil ": keepalive~%~%"))))))
+                                                        (funcall writer (format nil ": keepalive~%~%")))
+                                                    ;; Busy streams never hit an idle keepalive.
+                                                    (when (>= (- (get-universal-time) last-touch) interval)
+                                                      (touch-session session)
+                                                      (save-request-session app session)
+                                                      (setf last-touch (get-universal-time)))))
                                               (error ()
                                                 ;; Client disconnected
                                                 nil))
+                                         ;; A reconnect may already own a different queue.
+                                         (close-event-queue queue)
                                          (ignore-errors (funcall writer nil :close t)))))
                                 (if (eq (app-server app) :woo)
                                     ;; Woo: spawn a thread to avoid blocking the event loop
@@ -296,6 +303,7 @@ HTML page response."
                        ;; Default: serve the page
                        (t
                         (funcall page-handler app session env)))))
+               (save-request-session app session)
                ;; Set session cookie on new sessions (skip for streaming responses)
                (let ((final (if (and new-session-p (listp response))
                                 (set-session-cookie response session)

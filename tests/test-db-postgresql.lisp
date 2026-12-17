@@ -328,6 +328,22 @@
         (db:with-transaction () (save) (is (null seen)))
         (is (equal '(1) seen))))))
 
+(test pg-session-metadata
+  (with-pg-test-db
+    (let* ((store (fluxion.session.db:make-db-session-store db:*backend*))
+           (session (make-instance 'fluxion.server:session :id "pg-test")))
+      (fluxion.server:store-setup store)
+      (setf (fluxion.server:session-user session) "Ada")
+      (fluxion.server:store-session store session)
+      (is (equal "Ada" (fluxion.server:session-user
+                        (fluxion.server:load-session store "pg-test"))))
+      (setf (fluxion.server:session-user session) nil)
+      (fluxion.server:store-session store session)
+      (let ((loaded (fluxion.server:load-session store "pg-test")))
+        (is (null (fluxion.server:session-user loaded)))
+        (is (= (fluxion.server:session-created-at session)
+               (fluxion.server:session-created-at loaded)))))))
+
 (test pg-model-roundtrip
   "Data model roundtrip on PostgreSQL"
   (with-pg-test-db

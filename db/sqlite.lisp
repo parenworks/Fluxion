@@ -121,11 +121,10 @@
 
 (defun coerce-param (value)
   "Coerce a Lisp value to a SQLite-compatible parameter.
-Booleans become 0/1. NIL becomes :null."
+T becomes 1. cl-sqlite binds Lisp NIL as SQL NULL."
   (cond
-    ((null value) :null)
+    ((eq value :null) nil)
     ((eq value t) 1)
-    ((eq value nil) 0)
     (t value)))
 
 ;;; -------------------------------------------------------
