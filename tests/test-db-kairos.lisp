@@ -1,0 +1,60 @@
+(defpackage #:fluxion.db.kairos.tests
+  (:use #:cl #:fiveam)
+  (:local-nicknames (#:db #:fluxion.db) (#:fk #:fluxion.db.kairos)))
+
+(in-package #:fluxion.db.kairos.tests)
+(def-suite :fluxion-kairos)
+(in-suite :fluxion-kairos)
+
+(defun tasks ()
+  (kairos:q :select (?name) :where ((?id :task/name ?name))))
+
+(test temporal-commit
+  (let* ((db:*backend* nil)
+         (schema (kairos:defschema (:task/name :db.type/string :db.card/one)))
+         (store (fk:make-kairos-backend :memory :schema schema))
+         (published nil))
+    (kairos:with-db (:memory :schema schema)
+      (kairos:transact (list (kairos:make-datom 1 :task/name "ambient")))
+      (db:with-connection (store)
+        (is (db:connected-p store))
+        (is (equal '(1 2)
+                   (multiple-value-list
+                    (db:with-transaction ()
+                      (kairos:tx-assert 1 :task/name "plan")
+                      (db:after-commit (lambda () (setf published (fk:with-kairos (store) (tasks)))))
+                      (is (null published))
+                      (values 1 2)))))
+        (is (equal '(((?name . "plan"))) published))
+        (let ((basis (fk:with-kairos (store) (kairos:db-basis))))
+          (signals error
+            (db:with-transaction ()
+              (kairos:tx-assert 1 :task/name "aborted")
+              (db:after-commit (lambda () (setf published :aborted)))
+              (db:with-transaction () (kairos:tx-assert 2 :task/name "nested"))))
+          (is (equal '(((?name . "plan"))) published))
+          (is (= basis (fk:with-kairos (store) (kairos:db-basis))))
+          (db:with-transaction () (kairos:tx-assert 1 :task/name "done"))
+          (is (equal '(((?name . "plan")))
+                     (fk:with-kairos (store)
+                       (kairos:q :select (?name) :where ((?id :task/name ?name))
+                                 :in (:as-of basis)))))
+          (is (equal '(((?name . "done")))
+                     (bordeaux-threads:join-thread
+                      (bordeaux-threads:make-thread
+                       (lambda () (fk:with-kairos (store) (tasks))))))))
+        (is (equal '(((?name . "ambient"))) (tasks))))
+      (is (not (db:connected-p store)))
+      (signals error (fk:with-kairos (store) (tasks)))
+      (is (equal '(((?name . "ambient"))) (tasks))))))
+
+(test durable-reopen
+  (uiop:with-temporary-file (:pathname path :stream stream)
+    (close stream)
+    (let ((db:*backend* nil)
+          (schema (kairos:defschema (:task/name :db.type/string :db.card/one))))
+      (db:with-connection ((fk:make-kairos-backend path :schema schema))
+        (db:with-transaction () (kairos:tx-assert 1 :task/name "persisted")))
+      (let ((again (fk:make-kairos-backend path :schema schema)))
+        (db:with-connection (again)
+          (is (equal '(((?name . "persisted"))) (fk:with-kairos (again) (tasks)))))))))

@@ -132,6 +132,19 @@
     :components
     ((:file "rdb")))))
 
+(defsystem "fluxion/db-kairos"
+  :description "Native Kairos transactions and temporal Datalog, not SQL."
+  :depends-on ("fluxion/db" "kairos" "bordeaux-threads")
+  :in-order-to ((test-op (test-op "fluxion/db-kairos-tests")))
+  :components ((:file "db/kairos")))
+
+(defsystem "fluxion/db-kairos-tests"
+  :depends-on ("fluxion/db-kairos" "fiveam")
+  :components ((:file "tests/test-db-kairos"))
+  :perform (test-op (op system)
+             (unless (uiop:symbol-call :fiveam :run! :fluxion-kairos)
+               (error "Kairos integration tests failed."))))
+
 (defsystem "fluxion/db-sqlite"
   :description "SQLite backend for the Fluxion database layer."
   :depends-on ("fluxion/db" "fluxion/rdb" "sqlite")
