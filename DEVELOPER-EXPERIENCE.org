@@ -1,0 +1,94 @@
+#+title: Why choose Fluxion?
+#+subtitle: A proposed developer and operator acceptance test
+
+* The application worth winning
+
+Build a live task board for two people. Alice moves a task. Bob sees the
+new count without losing the text he is typing. Bob disconnects, Alice
+edits again, and Bob returns to the correct board. A maintainer can
+explain why that count changed, show the board as it was yesterday and
+roll back a bad release without rolling back today's work.
+
+Use this as a release exercise, not a claim about current behaviour.
+Fluxion should be particularly good for teams building stateful tools
+in Common Lisp. A static page needs none of this. A mostly offline editor
+needs a local-first design beyond the current server-owned model.
+
+* What developers should have to write
+
+- One command for a business change, with validation and a database
+  transaction. HTTP dispatch calls the same command a test or REPL uses.
+- A query for the visible board. Start with SQLite. Use PostgreSQL for
+  a shared relational deployment, or Kairos when historical facts are
+  part of the product. Do not require three interchangeable query models.
+- A CLOS component for the board and session-local cells for filters,
+  selection and drafts. Shared facts move between graphs as snapshots,
+  not synchronous reads under nested locks.
+- One owned subscription from committed revisions to the visible board.
+  Do not ask developers to manage writer threads, DOM diffs, retry timers
+  or a second client-side copy of the domain model.
+
+Today the [[file:examples/counter.lisp][counter]] demonstrates local state and live patches. [[file:GUIDE.md][The guide]]
+describes transactions and storage. Owned subscriptions, automatic
+projection invalidation, missed-update repair and causal tracing are
+still proposed. A database commit does not guarantee delivery to a tab.
+
+* Release exercises
+
+** First hour
+
+Give a developer a clean machine and the published instructions. Target
+under ten minutes from installed prerequisites to a visible live edit.
+Record prerequisite installation time separately. Have them add a field,
+test validation without starting HTTP, redefine a render method in the
+REPL and explain the resulting patch. Count undocumented steps and
+manual cache fixes. A maintainer doing the exercise is not a usability test.
+
+** Correctness under ordinary failure
+
+Use two independent browser contexts. Delay one user's computation while
+the other changes a filter. Repeat mount and unmount cycles; live timers,
+subscriptions and worker counts must return to baseline. Disconnect during
+a committed edit, overflow a queue, then reconnect. Compare the visible
+board against a fresh query, not merely a successful SSE connection.
+Preserve unsent drafts where possible and surface revision conflicts.
+Never replay a non-idempotent action just because its response was lost.
+
+** Explain one slow edit
+
+Follow a request through command, durable revision, invalidated queries,
+settled cells, component renders, bytes sent and browser application.
+Measure queue waiting separately from computation. Identify a slow query
+without logging task text, cookies or user data. Make the trace opt-in
+and measure the cost with it disabled.
+
+** Install, stop, upgrade and recover
+
+Run the packaged app without the source tree or compiler cache. Check
+resolved data paths, native libraries, static assets, readiness and
+repeated pushes through the production proxy. Send SIGTERM with clients
+attached; require exit before the supervisor timeout, then restart with
+the same data. Rehearse a failed upgrade with the previous binary and a
+compatible schema. Test restoring a backup separately from binary rollback.
+See [[file:DEPLOYMENT.md][deployment notes]] for current backend constraints.
+
+* Compare outcomes, not feature lists
+
+Use a small server-rendered app with htmx or Datastar as the simplicity
+baseline, and Phoenix LiveView as a stateful server UI comparison. Match
+visible behaviour, durability, browser counts, hardware and transport
+conditions. Use an idiomatic implementation on each stack. Record
+setup time, application code, deployment steps and failure recovery
+alongside p50/p95/p99 action-to-visible latency, CPU, resident memory,
+threads, bytes and errors. Publish workload scripts and raw samples.
+Keep the optional temporal-history exercise separate from the common
+workload. Report where a simpler alternative wins.
+
+* Next implementation decision
+
+Start with effect ownership. A board subscription belongs to a mounted
+component; a socket reconnect must not install it twice. Disposal should
+be idempotent, stop future callbacks and release captured state. Prove
+that before building automatic query subscriptions or a project generator.
+Generate a project only after the hand-written path is worth repeating.
+See [[file:ROADMAP.org][the roadmap]] for dependencies and status.

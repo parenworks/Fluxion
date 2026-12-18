@@ -177,15 +177,27 @@ out of order, compare durable revisions before replacing a newer projection.
 
 * Concurrency and lifetime
 
-The baseline scheduler serialises graph changes with a recursive lock.
+Lattice serialises changes within each graph, not across all graphs.
 An HTTP request, a reactive update and a database transaction have different
 lifetimes. Never infer that they share a lock or a thread.
 
-Proposed scaling model: one graph per independent reactive domain, normally
-a session, plus explicitly shared application graphs. Transfer immutable
-snapshots or messages across domains. Do not take two graph locks in
-arbitrary order. Test throughput with independent sessions as well as a
-shared hot graph before changing defaults.
+The app captures its creation graph. With =:reactive-scope :shared= this
+is the session graph too. With =:session= each mount gets a fresh graph,
+including mounts after database restoration. A graph is not a persisted
+object, a security boundary or a request-wide mutex. See [[file:LATTICE.org][Lattice]] for
+ownership, lock rules and the in-process benchmark.
+
+The session registry lock protects lookup and publication, not factory
+execution, rendering or unmount callbacks. Publish after mounting; detach
+before cleanup. When broadcasting, copy session references under the lock,
+then render outside it. A stale reference does not guarantee a live stream.
+
+Woo workers format SSE chunks and wait for acknowledgement from the
+socket's event loop. A per-stream libev async watcher hands the Clack
+writer one chunk at a time. Socket close stops the watcher, closes the
+queue and wakes the worker. An acknowledgement means the writer accepted
+the chunk, not that the browser applied it. Hunchentoot writes inline on
+the request thread. See [[file:src/woo-stream.lisp][Woo integration]] and [[file:tools/browser.cjs][browser checks]].
 
 * Compatibility and release gates
 
@@ -238,7 +250,8 @@ describe in-process graphs, not end-to-end throughput.
 - Check long-lived browser reconnects, client recovery after a missed
   patch, and resource use under many concurrent sessions. The browser
   check exercises a live connection, not an outage.
-- Measure independent graphs under load before replacing the global lock.
+- Measure independent sessions over HTTP under sustained load before
+  considering a change to the shared graph default.
   Compare equivalent end-to-end applications before making performance
   claims about other frameworks. Repeat on additional platforms.
 - Treat multi-process session coordination, reliable post-commit delivery and

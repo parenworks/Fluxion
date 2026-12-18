@@ -5,12 +5,14 @@
 These are the next stages after database integration and Observatory.
 The priority groups are a development plan, not a list of released features.
 See [[file:ARCHITECTURE.org][Architecture]] and [[file:LATTICE.org][Lattice]] for the current contracts and baseline.
+The [[file:DEVELOPER-EXPERIENCE.org][developer experience plan]] turns these priorities into release exercises.
 
 * P1 - Isolation, lifecycle and reliability
 
-** TODO Independent reactive graphs and removal of global lock contention
-Measure independent sessions versus a shared graph. Demonstrate that a slow
-computation in one domain does not stall an unrelated domain.
+** DONE Independent reactive graphs and removal of global lock contention
+Implemented on the integration branch. Shared by default; opt in with
+=:reactive-scope :session=. See [[file:LATTICE.org::*Session graph benchmark][benchmark]] and the blocked-graph regression.
+Request throughput and sustained load remain separate work.
 
 ** TODO Explicit effect scheduling and resource disposal
 Define when effects run, who owns them and how to dispose of subscriptions,

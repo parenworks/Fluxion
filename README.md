@@ -26,6 +26,8 @@ Beyond the reactive UI, Fluxion provides the full application stack as modular A
 Read the [architecture](ARCHITECTURE.org) and [Lattice semantics](LATTICE.org)
 for the framework boundaries, behavioural guarantees and design trade-offs.
 The [development roadmap](ROADMAP.org) tracks the next three priorities.
+The [developer experience plan](DEVELOPER-EXPERIENCE.org) describes the
+application and deployment exercises we want each release to pass.
 For reactive computation without the web stack, load
 `(ql:quickload "fluxion/lattice")` and use `fluxion.cells` or `fluxion.lattice`.
 
@@ -64,6 +66,8 @@ ordering regressions use `(fiveam:run! 'fluxion.tests::transactions-suite)`.
 For SQLite and optional services, load `fluxion/db-tests` and run
 `(asdf:test-system "fluxion/db-tests")`. For standalone measurements, load
 `fluxion/lattice` and `(load "tools/benchmark-lattice.lisp")`.
+For the shared versus isolated session comparison, load `fluxion` and
+`(load "tools/benchmark-session-graphs.lisp")`. Neither measures HTTP throughput.
 
 The following checks require Linux, Bash, SBCL, bubblewrap and locally
 available ASDF dependencies. Run from the repository root, outside `/tmp`.
@@ -297,11 +301,13 @@ Options on `make-fluxion-app`:
 
 - **`:server :woo`** - Clack backend (default). Woo uses libev for async I/O. Use `:hunchentoot` for development if you prefer its debug mode. See [GUIDE.md](GUIDE.md).
 - **`:session-ttl 3600`** - seconds before idle sessions expire (default 1 hour).
+- **`:reactive-scope :session`** - give each session an independent graph. The default `:shared` uses the graph selected when creating the app.
 - **`:reaper-interval 60`** - how often the background reaper checks for expired sessions.
 - **`:request-log t`** - structured request logging to `*standard-output*`. Set to `nil` to disable.
 
 Both Clack handlers load with `fluxion`, including `clack-handler-hunchentoot`.
-No additional runtime Quickload is needed to select `:hunchentoot`.
+For a saved Lisp image, test startup without the build cache: some Clack versions
+look up a different package name and can try to reload a handler at runtime.
 On `start`, `:port` and `:server` override the app settings. The `:address`
 and `:debug` arguments go to Clack and default to `"127.0.0.1"` and `t`.
 
@@ -770,24 +776,32 @@ You can also batch multiple source cell changes into a single transaction:
 
 ### Thread Safety
 
-The cell graph is protected by a global recursive lock. All reads, writes, watcher registration, and transaction flushes are serialized automatically. You can safely write to cells from background threads (timers, monitors, WebSocket handlers) while the main thread reads them.
+Each graph has its own lock. Existing code uses one shared graph. For
+independent users, start with `(fluxion:make-fluxion-app :reactive-scope :session)`
+and create cells in component factories. See the [counter](examples/counter.lisp).
+Reads and writes follow a cell's owner. Explicit transactions and
+`with-cell-lock` use the selected graph, so a background worker must select it:
 
 ```lisp
 ;; This is safe from any thread:
 (setf (fluxion.cells:cell-value my-cell) new-value)
 
 ;; Transactions hold the lock for their entire scope:
-(fluxion.cells:with-transaction
-  (setf (fluxion.cells:cell-value a) 1)
-  (setf (fluxion.cells:cell-value b) 2))
+(fluxion:with-graph ((fluxion:graph-of a))
+  (fluxion:with-transaction
+    (setf (fluxion:cell-value a) 1)
+    (setf (fluxion:cell-value b) 2)))
 
 ;; For read-modify-write patterns, use with-cell-lock:
-(fluxion.cells:with-cell-lock
-  (let ((v (fluxion.cells:cell-value counter)))
-    (setf (fluxion.cells:cell-value counter) (1+ v))))
+(fluxion:with-graph ((fluxion:graph-of counter))
+  (fluxion:with-cell-lock
+    (incf (fluxion:cell-value counter))))
 ```
 
-The lock is recursive, so watchers triggered during a write can safely read cells. The overhead is minimal for typical web app concurrency levels. If you need to observe consistent state across multiple cells, use a computed cell that depends on all of them - computed cells always see a consistent snapshot because transactions defer their recomputation until all sources are updated.
+Cells in one batch must belong to the same graph. Entering another graph
+while holding a lock signals `fluxion:graph-mismatch`. To share information,
+read an immutable snapshot first, then publish it in the other graph.
+See the [thread safety guide](GUIDE.md#thread-safety).
 
 ### Connecting cells to components
 

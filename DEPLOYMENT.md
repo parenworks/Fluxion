@@ -16,6 +16,12 @@ The reverse proxy handles TLS, serves cached static files, and forwards requests
 
 On Woo, Fluxion gives each SSE connection its own writer thread so the event loop can serve other requests. On Hunchentoot, the writer stays on the request thread until the stream ends. Budget for one thread per open stream on either backend, with additional capacity for HTTP actions.
 
+On Woo the worker formats events and hands each chunk back to the socket's
+libev loop with `ev_async_send`. Only the loop calls the Clack writer.
+Test a sequence of patches, not just the first one: an initial write can
+reach the browser even if the writer then fails. `tools/test-browser`
+exercises both backends, reloads two independent sessions and checks cleanup.
+
 ## Building for Production
 
 ```lisp
@@ -29,6 +35,13 @@ On Woo, Fluxion gives each SSE connection its own writer thread so the event loo
 ```
 
 For a standalone binary:
+
+Verify the image with the build tree and compilation cache unavailable.
+Check the resolved configuration and data paths under the service user.
+Exercise login, static assets, repeated SSE delivery and SIGTERM with
+clients attached. Woo installs process signal watchers; if the enclosing
+application must own SIGTERM, test Hunchentoot as an alternative. Merely
+saving an image with a sleep loop does not implement graceful shutdown.
 
 ### SBCL
 
@@ -238,6 +251,9 @@ For production, tune session settings:
 ```
 
 The session reaper runs in a background thread and removes expired sessions automatically.
+Use `:reactive-scope :session` for independent per-session components.
+This removes graph lock contention between those sessions, not contention
+in the web server or database. It does not distribute state across processes.
 
 ## Database Setup
 
@@ -389,4 +405,7 @@ If you restart the server, all in-memory sessions are lost. Clients with stale s
 
 ### High memory with many SSE connections
 
-Each SSE connection holds an event queue. If you have many concurrent users, tune `:session-ttl` lower and make sure the reaper interval is reasonable. Idle SSE connections are cleaned up when their session expires.
+Each SSE connection holds an event queue. A healthy stream refreshes the
+session even when idle, so a shorter `:session-ttl` alone does not bound
+active streams. Monitor thread count, queue pressure and disconnected
+session expiry separately.

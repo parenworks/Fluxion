@@ -158,7 +158,8 @@ Use `component-unmounted` to release resources when the session expires:
     (setf (worker-stop-flag w) t)))
 ```
 
-Errors in `component-unmounted` are caught and do not prevent the session from being reaped. This guarantees cleanup of one component never blocks cleanup of others.
+Unmount runs after registry removal, outside the session table lock. Errors
+are caught, but a slow callback can still delay the remaining cleanup work.
 
 ### Pushing state on SSE connect
 
@@ -466,34 +467,44 @@ Understanding the SSE connection flow:
 
 **Backoff schedule:** 1s → 2s → 4s → 8s → 16s → 30s (cap). Jitter prevents multiple tabs from reconnecting simultaneously. After 50 failed attempts, a manual reconnect button appears.
 
-**Server keepalive:** The server sends an SSE comment (`: keepalive`) every 15 seconds to detect dead connections.
+**Server keepalive:** An idle stream sends an SSE comment (`: keepalive`) after at most five seconds of queue wait, or sooner for short session TTLs.
 
-**Session expiry:** Sessions expire after `:session-ttl` seconds of inactivity. "Activity" means HTTP requests (page loads, action POSTs), not SSE keepalives. An idle tab with only an SSE connection will eventually have its session reaped.
+**Session expiry:** Requests and active SSE streams refresh the session. An idle tab with a working stream can keep a session alive. After disconnect, normal expiry and reaping apply.
 
 ---
 
 ## Thread Safety
 
-All cell operations are thread-safe. The reactive graph is protected by a global recursive lock.
+Choose ownership according to what must change together:
 
-- Multiple threads can read and write cells concurrently
-- `with-transaction` holds the lock for the entire batch
-- Watchers triggered during writes can safely read other cells (recursive lock)
-- The session store has its own lock, independent of the cell lock
+- **Shared application state**: `:reactive-scope :shared` (default). All sessions select the app's creation graph. Create the app and shared cells inside the same `with-graph` to isolate one application from another.
+- **Independent users**: `:reactive-scope :session`. Each new or restored session gets a fresh graph. Use factories for per-session state. Session actions, page handlers, lifecycle callbacks and `push-component-patch` select this graph. Actions dispatched to globally registered components select the app graph.
+- **Standalone Lattice**: use `make-graph` and `with-graph` directly. Selection alone takes no lock. A single read or write enters the cell's owner automatically.
 
-**Pattern for background threads updating cells:**
+Factories can run concurrently for different sessions. Register them before
+serving. Protect shared mutable data separately. A session graph does not
+serialize whole requests, ordinary Lisp slots or database operations.
+Use `with-transaction` for a read-modify-write or a multi-cell update.
+
+**Background updates:** worker threads do not inherit a request's graph.
+Read slow inputs first, then select the owner for a short transaction:
 
 ```lisp
-(bt:make-thread
- (lambda ()
-   (loop
-     (sleep 5)
-     (fluxion.cells:with-transaction
-       (setf (fluxion.cells:cell-value temperature-cell) (read-sensor))
-       (setf (fluxion.cells:cell-value humidity-cell) (read-humidity))))))
+(defun refresh-sensors (temperature-cell humidity-cell)
+  (let ((temperature (read-sensor))
+        (humidity (read-humidity)))
+    (fluxion:with-graph ((fluxion:graph-of temperature-cell))
+      (fluxion:with-transaction
+        (setf (fluxion:cell-value temperature-cell) temperature
+              (fluxion:cell-value humidity-cell) humidity)))))
 ```
 
-Both cells update atomically. Computed cells that depend on them recompute once, in the correct order.
+Both cells must share an owner. If you see `fluxion:graph-mismatch`, compare
+`graph-of` with `current-graph`. Computations, propagators, watcher callbacks
+and connected renders cannot synchronously enter a second graph. Take a
+snapshot before entering the destination transaction or queue a message
+for later. A mismatch prevents the foreign access, not earlier writes:
+Lattice transactions batch propagation and do not provide rollback.
 
 ---
 
@@ -1087,7 +1098,7 @@ Session garbage collection removes expired sessions from the database:
 
 **SSE connections drop immediately:** Check your reverse proxy config. nginx needs `proxy_buffering off` and a long `proxy_read_timeout`. Caddy works without changes.
 
-**Session expired unexpectedly:** Only HTTP requests (GET/POST) touch the session timestamp. Idle SSE connections don't count as activity. Increase `:session-ttl` or have your client poll a heartbeat endpoint.
+**Session expired unexpectedly:** Check that the SSE connection remains open, that the browser sends the session cookie and that the configured TTL covers expected disconnections.
 
 **CSRF 403 on POST:** Make sure you pass `:csrf-token` to `render-page`. The client reads the token from a `<meta name="fluxion-csrf">` tag.
 

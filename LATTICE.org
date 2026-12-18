@@ -35,6 +35,41 @@ cell has height one plus the maximum height of its inputs (zero for an
 empty input set before adding one). Height is diagnostic metadata, not
 a scheduling requirement: branch selection can change the graph.
 
+* Independent graphs
+
+A graph is a unit of consistency. Select it without acquiring a lock:
+
+#+begin_src lisp
+(let* ((graph (fluxion.lattice:make-graph))
+       (count (fluxion.lattice:with-graph (graph)
+                (fluxion.lattice:make-cell 2))))
+  (fluxion.lattice:with-graph ((fluxion.lattice:graph-of count))
+    (fluxion.lattice:with-transaction
+      (incf (fluxion.lattice:cell-value count))))
+  (fluxion.lattice:cell-value count)) ; 3
+#+end_src
+
+- Cells and computed cells belong to the graph selected at construction.
+  A propagator infers its graph from its first endpoint. All declared
+  endpoints are checked before installing any watchers.
+- Reads, writes, watcher registration, recomputation and propagator
+  operations enter their owner's lock. Nested operations in that graph
+  reuse the critical section. Explicit batches lock the selected graph.
+  Dynamic transaction state and dependency tracking stay thread-local.
+- A second graph cannot be entered while one is locked. This includes
+  synchronous watcher callbacks, dynamic branch changes and connected
+  component renders. =graph-mismatch= signals before taking a second lock.
+  Earlier source writes are not undone. Keep thunks pure and transfer
+  snapshots only between transactions.
+- A thread without a selected graph starts on the shared default. Prefer
+  =with-cell-lock= to manually acquiring =*cell-lock*=; raw locks and
+  direct mutation of graph metadata bypass the protocol.
+
+[[file:tests/test-thread-safety.lisp][Thread tests]] hold one computation at a semaphore until an unrelated
+write finishes. [[file:tests/test-lifecycle.lisp][Session tests]] also block a factory while a different
+request looks up an existing session. The timeouts bound failed tests,
+not the performance contract.
+
 * The diamond problem
 
 #+begin_example
@@ -188,14 +223,37 @@ An extended run checked seeds 1,001 through 10,000 with 20 updates each.
 All 192,000 updates matched the independent evaluator. This is sampled
 evidence for acyclic graphs, not a proof for arbitrary constraint networks.
 
+** Session graph benchmark
+
+Load =fluxion= and then [[file:tools/benchmark-session-graphs.lisp][tools/benchmark-session-graphs.lisp]]. Each worker
+owns a different mounted session, one source, 32 computed leaves and 32
+watchers. Only graph sharing differs. Warm up with 200 transactions per
+worker. Start together, run 4,000 increments per worker and check final
+values and notification counts. Alternate order across five trials.
+
+Median aggregate updates/second, SBCL 2.6.11, Linux x86-64, i7-13620H:
+
+| Workers | Shared graph | Separate session graphs | Ratio |
+|---------+--------------+-------------------------+-------|
+|       1 |       125000 |                  124996 | 1.00x |
+|       4 |       116788 |                  432432 | 3.70x |
+|       8 |       117216 |                  581808 | 4.96x |
+
+The eight-worker ranges were 111888 to 119850 shared and 533333 to
+603774 isolated. The one-worker difference is below useful precision.
+In a separate run of the standalone benchmark before and after graph
+isolation, chain, fan-out, diamonds and pruned medians were 21/21, 29/27,
+82/75 and 12/12 microseconds respectively. Treat those as a regression
+check. None of these runs include routing, rendering, sockets, database
+work or long-lived client load. They do not predict HTTP throughput.
+
 ** Proposed evolution, not baseline guarantees
 
 - Distinguish verified epoch from value version. A check need not imply
   a change. Logical time orders reactive work; it is not durable history.
 - Give effects an explicit owner and disposal operation. Run effects
   after pure settlement. Treat repeated events independently of equality.
-- Isolate independent graphs. Make cross-graph dependencies explicit,
-  not hidden lock acquisitions. When multiple constraints can write the
-  same source, define a conflict policy before promising determinism.
+- When multiple constraints can write the same source, define a conflict
+  policy before promising determinism.
 - Evaluate strongly connected components only for actual constraint
   cycles. Do not pay that cost on every acyclic web request without data.

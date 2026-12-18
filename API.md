@@ -58,7 +58,7 @@ Default method does nothing.
 
 **`component-unmounted (component session)`** - Called when SESSION is being reaped and COMPONENT will be discarded.
 Override to perform cleanup (cancel timers, close connections, release
-resources). Called inside the session lock during reaping.
+resources). Called after registry removal, outside the session lock.
 Default method does nothing.
 
 **`find-child (component id)`** - Find a descendant component by ID. Searches breadth-first.
@@ -159,6 +159,18 @@ Slots:
 - **`dependencies`** - List of cells this computed depends on.
 - **`update-fn`** - The watcher function installed on dependencies.
 
+### Class: `graph`
+
+An independent reactive domain with its own transaction lock.
+
+Slots:
+
+- **`lock`**
+
+### Class: `graph-mismatch`
+
+An operation attempted to nest locks or dependencies across graphs.
+
 ### Class: `propagation-limit-exceeded`
 
 Slots:
@@ -193,6 +205,8 @@ Slots:
 
 **`computed-dependencies (computed-cell)`** - List of cells this computed cell depends on. Automatically tracked and updated on each recomputation.
 
+**`graph-of (node)`** - Return the owning graph of a cell or propagator.
+
 **`propagation-limit-remaining (condition)`**
 
 **`propagation-limit-rounds (condition)`**
@@ -205,12 +219,15 @@ Slots:
 
 ### Macros
 
-**`with-cell-lock (&body body)`** *(macro)* - Execute BODY while holding the cell graph lock.
+**`with-cell-lock (&body body)`** *(macro)* - Execute BODY while holding the selected graph's lock.
+
+**`with-graph ((graph) &body body)`** *(macro)* - Select GRAPH for BODY without locking it. Use WITH-TRANSACTION to batch writes.
 
 **`with-transaction (&body body)`** *(macro)* - Batch writes in BODY. Settle computed dependencies and propagators
 before delivering coalesced watcher notifications. This is not rollback.
 Transactions nest: only the outermost transaction flushes.
-Thread-safe: the outermost transaction holds the cell graph lock.
+The outermost transaction locks the current graph. In a worker thread,
+select the owner with WITH-GRAPH before starting the transaction.
 
 ### Functions
 
@@ -228,6 +245,8 @@ is collected into *pending-events* (if bound).
 Transactions coalesce patches for the same component and mode.
 Returns the watcher entry (useful for later disconnection).
 
+**`current-graph ()`** - Return the graph selected for new cells and explicit transactions.
+
 **`disconnect (cell watcher)`** - Remove a previously connected watcher from CELL.
 
 **`drain-pending-events ()`** - Return and clear all pending events collected during this action.
@@ -243,11 +262,15 @@ Wraps output writes in a transaction to prevent glitches.
 
 **`make-computed (thunk &key name (test #'equal))`** - Create a computed cell. THUNK is a zero-argument function that reads
 other cells to produce a value. Dependencies are tracked automatically.
+All dependencies must belong to the current graph.
+
+**`make-graph ()`**
 
 **`make-propagator (&key inputs fn outputs name)`** - Create and activate a propagator.
 FN receives the current values of INPUTS as arguments.
 For a single output, FN returns one value.
 For multiple outputs, FN returns a list of values.
+All endpoints must share one graph, which also owns the propagator.
 
 **`rational-too-large-p (value &optional (limit (expt 2 128)))`** - Return T if VALUE is a rational whose numerator or denominator
 exceeds LIMIT (default 2^128).  Useful for detecting runaway growth
@@ -273,7 +296,7 @@ Returns the watcher entry.
 
 ### Variables
 
-**`*cell-lock*`** *(variable)* - Global recursive lock protecting the cell graph.
+**`*cell-lock*`** *(variable)* - Recursive lock of the selected graph. Use WITH-CELL-LOCK to enter it.
 
 **`*implicit-transactions*`** *(variable)* - When true, a single source write settles the graph before notifying watchers.
 Bind to NIL for the legacy immediate, possibly glitching propagation order.
@@ -323,6 +346,8 @@ Slots:
 - **`actions`** - Registry of action handlers, keyed by URL path string.
 - **`sessions`** - Session store, keyed by session-id string.
 - **`session-lock`**
+- **`graph`**
+- **`reactive-scope`**
 - **`session-ttl`** - Session time-to-live in seconds. Default 1 hour.
 - **`reaper-thread`** - Background thread that periodically removes expired sessions.
 - **`reaper-stop-flag`** - When T, the reaper thread exits on its next cycle.
@@ -376,6 +401,7 @@ A per-browser session holding its own component instances.
 Slots:
 
 - **`id`**
+- **`graph`**
 - **`components`** - Component instances for this session, keyed by component-id.
 - **`created-at`**
 - **`last-accessed-at`** - Universal time of last request using this session.
@@ -476,6 +502,8 @@ that returns a fresh component instance.
 
 **`session-event-queue (session)`** - The SSE event queue for this session. Created on first /sse connection.
 
+**`session-graph (session)`** - Runtime graph used by this session's factories and requests.
+
 **`session-id (session)`** - Unique session identifier string (used as the cookie value).
 
 **`session-last-accessed-at (object)`**
@@ -561,16 +589,19 @@ ALLOWED-METHODS: list of HTTP method strings.
 ALLOWED-HEADERS: list of header name strings.
 MAX-AGE: preflight cache duration in seconds (default 86400).
 
-**`make-fluxion-app (&key (port 5000) static-dir (session-ttl 3600) (parameter-keys keyword) (session-store
-                                                                         (make-instance
-                                                                          'memory-session-store)) (session-persistence
-                                                                                                   manual) (reaper-interval
-                                                                                                            60) (server
-                                                                                                                 woo) (request-log
-                                                                                                                       t))`** - Create a new Fluxion application instance.
+**`make-fluxion-app (&key (port 5000) static-dir (session-ttl 3600) (reactive-scope shared) (parameter-keys
+                                                                        keyword) (session-store
+                                                                                  (make-instance
+                                                                                   'memory-session-store)) (session-persistence
+                                                                                                            manual) (reaper-interval
+                                                                                                                     60) (server
+                                                                                                                          woo) (request-log
+                                                                                                                                t))`** - Create a new Fluxion application instance.
 SERVER is the Clack backend: :woo (default) or :hunchentoot.
 Woo uses libev for async I/O. Install libev-dev to use it.
 REQUEST-LOG: when non-nil (default T), logs every request.
+REACTIVE-SCOPE: :SHARED uses the application's creation graph (default).
+:SESSION selects a fresh graph per session, including restored sessions.
 PARAMETER-KEYS: :KEYWORD for legacy actions, :STRING for literal JSON keys.
 SESSION-PERSISTENCE :AUTOMATIC restores SESSION-STORE at startup, saves
 after request dispatch and collects expired records. Default :MANUAL.
@@ -1148,10 +1179,15 @@ This package re-exports symbols from other Fluxion packages for convenience. All
 - `cell-value`
 - `computed-cell`
 - `connect`
+- `current-graph`
 - `disconnect`
 - `fire-propagator`
+- `graph`
+- `graph-mismatch`
+- `graph-of`
 - `make-cell`
 - `make-computed`
+- `make-graph`
 - `make-propagator`
 - `propagator`
 - `recompute`
@@ -1159,6 +1195,7 @@ This package re-exports symbols from other Fluxion packages for convenience. All
 - `unwatch`
 - `watch`
 - `with-cell-lock`
+- `with-graph`
 - `with-transaction`
 
 ### From `fluxion.components`
@@ -1244,6 +1281,7 @@ This package re-exports symbols from other Fluxion packages for convenience. All
 - `session`
 - `session-component`
 - `session-csrf-token`
+- `session-graph`
 - `session-user`
 - `session-user-roles`
 - `start`
