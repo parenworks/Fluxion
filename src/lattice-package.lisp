@@ -14,6 +14,10 @@
    #:computed-cell #:make-computed #:recompute #:computed-dependencies
    #:propagator #:make-propagator #:fire-propagator #:remove-propagator
    #:propagator-name #:propagator-inputs #:propagator-outputs
+   #:constraint #:make-constraint #:constraint-name
+   #:constraint-network #:make-constraint-network #:solve-constraints
+   #:constraint-conflict #:conflict-cell #:conflict-rule #:conflict-expected #:conflict-proposed
+   #:constraint-nonconvergence #:constraint-reason #:constraint-iterations #:constraint-cells
    #:with-transaction #:*implicit-transactions* #:cell-height
    #:cell-watcher #:make-cell-watcher #:*cell-lock* #:with-cell-lock
    #:propagation-limit-exceeded #:propagation-limit-rounds

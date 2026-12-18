@@ -255,6 +255,8 @@
    #:watch #:unwatch #:connect #:disconnect
    #:computed-cell #:make-computed #:recompute
    #:propagator #:make-propagator #:fire-propagator #:remove-propagator
+   #:make-constraint #:make-constraint-network #:solve-constraints
+   #:constraint-conflict #:constraint-nonconvergence
    #:with-cell-lock #:with-transaction)
   (:import-from #:fluxion.render
    #:render-to-string #:render-page #:fluxion-script-tag #:csrf-meta-tag)
@@ -301,6 +303,8 @@
    #:watch #:unwatch #:connect #:disconnect
    #:computed-cell #:make-computed #:recompute
    #:propagator #:make-propagator #:fire-propagator #:remove-propagator
+   #:make-constraint #:make-constraint-network #:solve-constraints
+   #:constraint-conflict #:constraint-nonconvergence
    #:with-cell-lock #:with-transaction
    ;; Render
    #:render-to-string #:render-page #:fluxion-script-tag #:csrf-meta-tag

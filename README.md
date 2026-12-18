@@ -739,7 +739,10 @@ Derive their value from other cells. Dependencies are tracked automatically. Jus
 
 ### Propagators
 
-Connect input cells to output cells through a function. They support bidirectional networks. CL's exact rational arithmetic means values converge perfectly with no floating-point drift.
+Propagators connect inputs to outputs automatically. Exact rational arithmetic
+avoids rounding in reversible conversions but does not guarantee convergence.
+For conflicting edits or iterative cycles, use an explicit
+[constraint network](LATTICE.org#explicit-constraint-networks) instead.
 
 ```lisp
 (let ((celsius    (fluxion.cells:make-cell 0))

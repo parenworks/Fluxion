@@ -214,6 +214,41 @@ jobs are outside the synchronous feedback budget. See [[file:tests/test-effects.
   reconstruct from authoritative state if settlement fails. Do not emit
   durable side effects from a computation.
 
+* Explicit constraint networks
+
+Use =make-constraint= to describe a pure function of ordinary source cells
+with one output. =make-constraint-network= groups cycles once at construction.
+It installs no subscriptions. Call =solve-constraints= with the network and
+alternating cell/value edits. Each edit pins that cell for this solve only.
+
+#+begin_src lisp
+(let* ((c (fluxion.lattice:make-cell 0)) (f (fluxion.lattice:make-cell 32))
+       (net (fluxion.lattice:make-constraint-network
+             (list (fluxion.lattice:make-constraint
+                    :inputs (list c) :output f :fn (lambda (x) (+ 32 (* x 9/5))))
+                   (fluxion.lattice:make-constraint
+                    :inputs (list f) :output c :fn (lambda (x) (* (- x 32) 5/9)))))))
+  (fluxion.lattice:solve-constraints net f 100)
+  (assert (= 340/9 (fluxion.lattice:cell-value c))))
+#+end_src
+
+The first equation for an unpinned output proposes a value. All other
+writers must agree at settlement; pinned values must satisfy every writer.
+Disagreement signals =constraint-conflict=. Only cyclic groups use synchronous
+fixed-point iteration. They accept the cell test or, for real numbers with
+an enabled tolerance, a residual at most the larger of =absolute-tolerance=
+and =relative-tolerance= times the larger magnitude. Both default to zero.
+The per-cycle defaults are 100 sweeps and a rational numerator/denominator
+limit of 2^128. =constraint-nonconvergence= identifies period-two oscillation,
+iteration exhaustion or excessive rational growth. This is not a search
+for all possible solutions.
+
+All equations run under one graph lock. Use only the arguments, with no
+I/O or writes. Solver failure discards staged values. Success publishes in
+one ordinary cell transaction and returns the network and total cycle sweeps.
+Normal settlement errors after publication do not roll back live writes.
+See [[file:tests/test-constraints.lisp][the tests]] for conflicting edits and mixed cyclic and acyclic graphs.
+
 * Example: one dependency, two writes
 
 #+begin_src lisp
@@ -337,7 +372,3 @@ work or long-lived client load. They do not predict HTTP throughput.
   a later feedback round merely because it shares an epoch.
 - Keep repeated application events independent of cell equality when
   adding durable delivery.
-- When multiple constraints can write the same source, define a conflict
-  policy before promising determinism.
-- Evaluate strongly connected components only for actual constraint
-  cycles. Do not pay that cost on every acyclic web request without data.

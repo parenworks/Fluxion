@@ -165,6 +165,51 @@ Slots:
 - **`dependencies`** - List of cells this computed depends on.
 - **`update-fn`** - The watcher function installed on dependencies.
 
+### Class: `constraint`
+
+One directed equation in an explicit constraint network.
+
+Slots:
+
+- **`inputs`**
+- **`output`**
+- **`fn`**
+- **`name`**
+
+### Class: `constraint-conflict`
+
+An equation disagrees with a pinned value or another writer.
+
+Slots:
+
+- **`cell`**
+- **`rule`**
+- **`expected`**
+- **`proposed`**
+
+### Class: `constraint-network`
+
+A reusable dependency plan for explicit, staged constraint solves.
+
+Slots:
+
+- **`writers`**
+- **`groups`**
+- **`absolute`**
+- **`relative`**
+- **`limit`**
+- **`rational-limit`**
+
+### Class: `constraint-nonconvergence`
+
+A cyclic group hit :OSCILLATION, :ITERATION-LIMIT or :RATIONAL-LIMIT.
+
+Slots:
+
+- **`reason`**
+- **`iterations`**
+- **`cells`**
+
 ### Class: `effect`
 
 A disposable subscription to a settled tuple of cell values.
@@ -235,6 +280,20 @@ Slots:
 
 **`computed-dependencies (computed-cell)`** - List of cells this computed cell depends on. Automatically tracked and updated on each recomputation.
 
+**`conflict-cell (condition)`**
+
+**`conflict-expected (condition)`**
+
+**`conflict-proposed (condition)`**
+
+**`conflict-rule (condition)`**
+
+**`constraint-cells (condition)`**
+
+**`constraint-iterations (condition)`**
+
+**`constraint-reason (condition)`**
+
 **`dispose (resource)`** - Release RESOURCE once. Already claimed callbacks may finish.
 Scope cleanups run newest first. All are attempted before the first error is re-signalled.
 
@@ -292,6 +351,8 @@ Transactions coalesce patches for the same component and mode.
 The component owns the subscription by default. Pass :OWNER NIL for manual lifetime.
 Returns the watcher entry (useful for later disconnection).
 
+**`constraint-name (instance)`**
+
 **`current-graph ()`** - Return the graph selected for new cells and explicit transactions.
 
 **`disconnect (cell watcher)`** - Remove a previously connected watcher from CELL.
@@ -313,6 +374,16 @@ Wraps output writes in a transaction to prevent glitches.
 **`make-computed (thunk &key name (test #'equal))`** - Create a computed cell. THUNK is a zero-argument function that reads
 other cells to produce a value. Dependencies are tracked automatically.
 All dependencies must belong to the current graph.
+
+**`make-constraint (&key inputs output fn name)`** - Describe one equation OUTPUT = FN(INPUTS) on ordinary source cells.
+FN must be pure and use only its arguments. This installs no watchers.
+
+**`make-constraint-network (rules &key (absolute-tolerance 0) (relative-tolerance 0) (max-iterations 100) (rational-limit
+                                                                               (ash
+                                                                                1
+                                                                                128)))`** - Compile a nonempty list of equations for one graph. The first rule for
+each output supplies a candidate; all other rules must agree. Only cycles
+use numerical tolerances, iteration bounds and the optional rational size guard.
 
 **`make-effect (inputs fn &key owner (scheduler #'funcall))`** - Subscribe FN to a nonempty list of cells in one graph. No initial call.
 After a net change, pass final values as positional arguments once per outer
@@ -341,6 +412,10 @@ Discovers dependencies via *tracking-reads* and rewires watchers.
 Updates height to max(dep heights) + 1 for graph inspection.
 
 **`remove-propagator (propagator)`** - Remove the propagator's watchers from its input cells.
+
+**`solve-constraints (network &rest edits)`** - Solve NETWORK with alternating CELL VALUE edits pinned for this solve.
+Return NETWORK and the total cyclic sweeps. Conflicts and nonconvergence
+signal before publication. Success publishes in one Lattice transaction.
 
 **`unwatch (cell entry)`** - Remove a watcher ENTRY from CELL's watchers.
 ENTRY may be a cell-watcher struct or the original function.
@@ -1280,6 +1355,8 @@ This package re-exports symbols from other Fluxion packages for convenience. All
 - `cell-version`
 - `computed-cell`
 - `connect`
+- `constraint-conflict`
+- `constraint-nonconvergence`
 - `current-graph`
 - `disconnect`
 - `dispose`
@@ -1292,6 +1369,8 @@ This package re-exports symbols from other Fluxion packages for convenience. All
 - `graph-of`
 - `make-cell`
 - `make-computed`
+- `make-constraint`
+- `make-constraint-network`
 - `make-effect`
 - `make-graph`
 - `make-propagator`
@@ -1301,6 +1380,7 @@ This package re-exports symbols from other Fluxion packages for convenience. All
 - `recompute`
 - `remove-propagator`
 - `resource-scope`
+- `solve-constraints`
 - `unwatch`
 - `watch`
 - `with-cell-lock`

@@ -7,7 +7,8 @@
   :serial t
   :components ((:file "src/lattice-package")
                (:file "src/resources")
-               (:file "src/cells")))
+               (:file "src/cells")
+               (:file "src/constraints")))
 
 (defsystem "fluxion"
   :name "fluxion"
@@ -88,6 +89,7 @@
      (:file "test-session-reaper")
      (:file "test-propagators")
      (:file "test-convergence")
+     (:file "test-constraints")
      (:file "test-middleware")
      (:file "test-lifecycle")
      (:file "test-composition")

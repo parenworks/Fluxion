@@ -75,9 +75,9 @@ benchmark. Demand-driven pull remains a separate experiment.
 use collection keys; Kairos uses attributes. External writers need
 explicit invalidation. [[file:tests/test-db-reactive.lisp][Tests]] cover stale reads, disposal and delivery.
 
-** TODO Advanced constraint networks and convergence policies
-Specify conflict handling, tolerances and failure behaviour for cycles.
-Keep acyclic updates independent of numerical solver policy.
+** DONE Advanced constraint networks and convergence policies
+[[file:LATTICE.org::*Explicit constraint networks][Explicit solves]] stage edits and check competing equations before publication.
+Only strongly connected cycles iterate. Ordinary propagation is unchanged.
 
 ** TODO Framework-level tracing and reactive graph visualisation
 Explain which change caused a recomputation, effect and browser patch.
