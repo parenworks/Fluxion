@@ -29,9 +29,9 @@ needs a local-first design beyond the current server-owned model.
   or a second client-side copy of the domain model.
 
 Today the [[file:examples/counter.lisp][counter]] demonstrates local state and live patches. [[file:GUIDE.md][The guide]]
-describes transactions and storage. Owned subscriptions, automatic
-projection invalidation, missed-update repair and causal tracing are
-still proposed. A database commit does not guarantee delivery to a tab.
+describes transactions and storage. The clock now uses a component-owned
+effect. Automatic projection invalidation, missed-update repair and causal
+tracing are still proposed. A database commit does not guarantee delivery to a tab.
 
 * Release exercises
 
@@ -86,9 +86,10 @@ workload. Report where a simpler alternative wins.
 
 * Next implementation decision
 
-Start with effect ownership. A board subscription belongs to a mounted
-component; a socket reconnect must not install it twice. Disposal should
-be idempotent, stop future callbacks and release captured state. Prove
-that before building automatic query subscriptions or a project generator.
+Effect ownership is implemented on the integration branch. The next test
+is a gap in delivery: disconnect Bob, change a task twice, then reconnect.
+Prove convergence against the current board without replaying a command,
+discarding his draft or registering another subscription. A successful
+connection alone is insufficient.
 Generate a project only after the hand-written path is worth repeating.
 See [[file:ROADMAP.org][the roadmap]] for dependencies and status.

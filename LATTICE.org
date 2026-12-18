@@ -25,6 +25,7 @@ See [[file:ARCHITECTURE.org][Fluxion architecture]] for the boundary with storag
 | Computed cell | Cached value derived by a pure, zero-argument thunk |
 | Dependency | A cell read on the last successful evaluation of the thunk |
 | Watcher | Callback receiving the new value and the previous value |
+| Effect | Disposable callback receiving the final values of explicit inputs |
 | Propagator | Constraint consuming input cells and writing one or more outputs |
 | Connection | A cell-to-component subscription producing an HTML patch |
 | Round | One settlement pass, possibly followed by feedback writes |
@@ -125,6 +126,32 @@ integration scheduler in [[file:src/cells.lisp][cells.lisp]] no longer sorts by 
 7. Coalesce connected updates by component and patch mode. Render after
    feedback settles. Explicit events returned by an action are a separate
    delivery path, not automatically deduplicated by the cell scheduler.
+8. Capture each changed effect's input tuple under the graph lock. Dispatch
+   after unlock, not during the last notification round.
+
+** Effect delivery
+
+=make-effect= subscribes to a nonempty list of inputs from one graph.
+The first old value for each changed input survives all feedback rounds.
+Compare it with the final value using that cell's equality test. If any
+input changed overall, queue one invocation with positional arguments in
+input order. There is no initial invocation. This is state observation,
+not an event log. The legacy immediate mode outside transactions can
+still expose intermediate states; use explicit transactions in that mode.
+
+The outer lock boundary drains successful work on the writing thread.
+An enclosing =with-cell-lock= delays dispatch until that form returns.
+No effect runs from a failed settlement. Synchronous effect writes start
+new transactions; their effects join the next delivery wave rather than
+recursing. =*max-propagation-rounds*= bounds these waves as well. Other
+jobs still run after a synchronous callback error; the first error is
+re-signalled after draining. The completed writes are not rolled back.
+
+The optional scheduler receives a zero-argument job. A job checks its
+handle and owner again before claiming its callback, then runs with the
+source graph selected but unlocked. Snapshots are references, not copies.
+Do not infer global delivery order across writers. Separately scheduled
+jobs are outside the synchronous feedback budget. See [[file:tests/test-effects.lisp][effect tests]].
 
 ** Guarantees and limits
 
@@ -251,8 +278,8 @@ work or long-lived client load. They do not predict HTTP throughput.
 
 - Distinguish verified epoch from value version. A check need not imply
   a change. Logical time orders reactive work; it is not durable history.
-- Give effects an explicit owner and disposal operation. Run effects
-  after pure settlement. Treat repeated events independently of equality.
+- Keep repeated application events independent of cell equality when
+  adding durable delivery.
 - When multiple constraints can write the same source, define a conflict
   policy before promising determinism.
 - Evaluate strongly connected components only for actual constraint

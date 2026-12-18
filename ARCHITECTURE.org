@@ -100,7 +100,10 @@ or application configuration is required for standalone graphs.
    query a remote service, commit a record or modify cells in a render.
    A patch targets the component's selector. Do not assume that an HTTP
    response means a browser has applied a patch.
-5. Clean up timers, watches and callbacks when their owner goes away.
+5. Attach watches and effects to the component with =:owner=. Register
+   timer cancellation and worker shutdown with =on-dispose=. Session
+   teardown closes the stream, calls unmount hooks and disposes scopes,
+   even if a hook fails. Detaching a reusable child is not unmounting it.
    A live stream, thread, closure or browser connection cannot be restored
    from a database row. Rebuild runtime state from durable data.
 
@@ -254,8 +257,8 @@ describe in-process graphs, not end-to-end throughput.
   considering a change to the shared graph default.
   Compare equivalent end-to-end applications before making performance
   claims about other frameworks. Repeat on additional platforms.
-- Treat multi-process session coordination, reliable post-commit delivery and
-  an owned effect API as separate design work, not implied features.
+- An owned Lattice effect observes a successful reactive update. It does
+  not imply multi-process coordination or reliable post-commit delivery.
 
 See the [[file:ROADMAP.org][development roadmap]] for the next stages. The optional
 =fluxion/db-kairos= system shares connection, transaction and publication

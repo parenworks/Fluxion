@@ -56,10 +56,10 @@ Default method does nothing.
 
 **`component-signals (component)`** - Optional signal-store for this component's client-side reactive state.
 
-**`component-unmounted (component session)`** - Called when SESSION is being reaped and COMPONENT will be discarded.
+**`component-unmounted (component session)`** - Called before disposing a factory component on expiry, stop or failed mount.
 Override to perform cleanup (cancel timers, close connections, release
 resources). Called after registry removal, outside the session lock.
-Default method does nothing.
+Registered cleanups run even if this callback fails.
 
 **`find-child (component id)`** - Find a descendant component by ID. Searches breadth-first.
 
@@ -76,7 +76,8 @@ If the rendered HTML is identical to the cached version and FORCE
 is NIL, returns an empty list (no patch sent).
 
 **`remove-child (parent child)`** - Remove CHILD from PARENT's children list.
-Clears the child's parent back-pointer.
+Clears the child's parent back-pointer. This is not disposal: session
+components can be detached and reused. Dispose permanently discarded children explicitly.
 
 **`render (component)`** - Render COMPONENT to an HTML string.  This is the primary method
 application code must specialise.  Should return a string of HTML
@@ -146,6 +147,8 @@ Slots:
 
 - **`fn`**
 - **`target`**
+- **`owner`**
+- **`cleanup`**
 
 ### Class: `computed-cell`
 
@@ -158,6 +161,19 @@ Slots:
 - **`thunk`** - Zero-argument function that computes the value.
 - **`dependencies`** - List of cells this computed depends on.
 - **`update-fn`** - The watcher function installed on dependencies.
+
+### Class: `effect`
+
+A disposable subscription to a settled tuple of cell values.
+
+Slots:
+
+- **`inputs`**
+- **`fn`**
+- **`scheduler`**
+- **`owner`**
+- **`cleanup`**
+- **`subscriptions`**
 
 ### Class: `graph`
 
@@ -193,6 +209,16 @@ Slots:
 - **`installed-watchers`** - Watcher functions installed on input cells.
 - **`active-p`** - Re-entrance guard. Prevents direct cycles.
 
+### Class: `resource-scope`
+
+Owner of cleanup callbacks. Components are resource scopes.
+
+Slots:
+
+- **`lock`**
+- **`cleanups`**
+- **`closed`**
+
 ### Generic Functions
 
 **`cell-height (cell)`** - Graph height for inspection: 0 for base cells, max(dependency heights) + 1 for computed cells.
@@ -205,7 +231,12 @@ Slots:
 
 **`computed-dependencies (computed-cell)`** - List of cells this computed cell depends on. Automatically tracked and updated on each recomputation.
 
-**`graph-of (node)`** - Return the owning graph of a cell or propagator.
+**`dispose (resource)`** - Release RESOURCE once. Already claimed callbacks may finish.
+Scope cleanups run newest first. All are attempted before the first error is re-signalled.
+
+**`disposed-p (resource)`** - True once RESOURCE has been closed to new work.
+
+**`graph-of (node)`** - Return the owning graph of a cell, propagator or effect.
 
 **`propagation-limit-remaining (condition)`**
 
@@ -239,10 +270,13 @@ Thread-safe: acquires the cell graph lock.
 
 **`collect-events (events)`** - Append a list of EVENTS to *pending-events*.
 
-**`connect (cell component &key (mode morph))`** - Connect CELL to COMPONENT so that changes auto-patch.
+**`connect (cell component &key (mode morph) (owner
+                                  (when (typep component 'resource-scope)
+                                    component)))`** - Connect CELL to COMPONENT so that changes auto-patch.
 When CELL's value changes, COMPONENT is re-rendered and a patch event
 is collected into *pending-events* (if bound).
 Transactions coalesce patches for the same component and mode.
+The component owns the subscription by default. Pass :OWNER NIL for manual lifetime.
 Returns the watcher entry (useful for later disconnection).
 
 **`current-graph ()`** - Return the graph selected for new cells and explicit transactions.
@@ -258,11 +292,18 @@ Wraps output writes in a transaction to prevent glitches.
 
 **`make-cell (value &key name (test #'equal))`** - Create a new cell with initial VALUE.
 
-**`make-cell-watcher (&key ((fn fn) nil) ((target target) nil))`**
+**`make-cell-watcher (&key ((fn fn) nil) ((target target) nil) ((owner owner) nil) ((cleanup cleanup)
+                                                              nil))`**
 
 **`make-computed (thunk &key name (test #'equal))`** - Create a computed cell. THUNK is a zero-argument function that reads
 other cells to produce a value. Dependencies are tracked automatically.
 All dependencies must belong to the current graph.
+
+**`make-effect (inputs fn &key owner (scheduler #'funcall))`** - Subscribe FN to a nonempty list of cells in one graph. No initial call.
+After a net change, pass final values as positional arguments once per outer
+transaction. SCHEDULER receives a zero-argument job after graph unlock;
+by default it runs on the writing thread. Dispose the handle or its OWNER
+to detach subscriptions and invalidate jobs that have not yet started.
 
 **`make-graph ()`**
 
@@ -271,6 +312,10 @@ FN receives the current values of INPUTS as arguments.
 For a single output, FN returns one value.
 For multiple outputs, FN returns a list of values.
 All endpoints must share one graph, which also owns the propagator.
+
+**`make-resource-scope ()`** - Make a standalone owner for subscriptions and application resources.
+
+**`on-dispose (owner cleanup)`** - Register a zero-argument CLEANUP with OWNER. Run immediately if already closed.
 
 **`rational-too-large-p (value &optional (limit (expt 2 128)))`** - Return T if VALUE is a rational whose numerator or denominator
 exceeds LIMIT (default 2^128).  Useful for detecting runaway growth
@@ -286,11 +331,12 @@ Updates height to max(dep heights) + 1 for graph inspection.
 ENTRY may be a cell-watcher struct or the original function.
 Thread-safe: acquires the cell graph lock.
 
-**`watch (cell fn &key target)`** - Register FN as a watcher on CELL.
+**`watch (cell fn &key target owner)`** - Register FN as a watcher on CELL.
 FN is called with (new-value old-value) whenever the cell changes.
 Inside a transaction, ordinary watchers receive the settled value and
 the first old value once per round, unless these compare equal.
 TARGET optionally references the downstream cell (for transaction scheduling).
+OWNER optionally removes the watcher when disposed.
 Thread-safe: acquires the cell graph lock.
 Returns the watcher entry.
 
@@ -346,6 +392,7 @@ Slots:
 - **`actions`** - Registry of action handlers, keyed by URL path string.
 - **`sessions`** - Session store, keyed by session-id string.
 - **`session-lock`**
+- **`session-generation`**
 - **`graph`**
 - **`reactive-scope`**
 - **`session-ttl`** - Session time-to-live in seconds. Default 1 hour.
@@ -406,6 +453,8 @@ Slots:
 - **`created-at`**
 - **`last-accessed-at`** - Universal time of last request using this session.
 - **`event-queue`** - Event queue for persistent SSE push. Created on first /sse connect.
+- **`stream-lock`**
+- **`closed`**
 - **`csrf-token`** - Random token for CSRF protection. Validated on every POST.
 - **`user`** - Application-defined user data. NIL when not authenticated.
 - **`user-roles`** - List of role keywords for the authenticated user, e.g. (:admin :editor).
@@ -517,7 +566,8 @@ that returns a fresh component instance.
 **`start (app page-handler &key)`** - Start the Fluxion application server. FLUXION-APP accepts
 :PORT and :SERVER overrides, :ADDRESS (default 127.0.0.1) and :DEBUG (default T).
 
-**`stop (app)`** - Stop the Fluxion application server.
+**`stop (app)`** - Stop the server, close streams and dispose live session components.
+Does not delete stored session records or dispose caller-owned global components.
 
 **`store-session (store session)`** - Persist SESSION to the backing store. Automatic mode calls this
 after request dispatch, not on every in-memory mutation.
@@ -1181,17 +1231,24 @@ This package re-exports symbols from other Fluxion packages for convenience. All
 - `connect`
 - `current-graph`
 - `disconnect`
+- `dispose`
+- `disposed-p`
+- `effect`
 - `fire-propagator`
 - `graph`
 - `graph-mismatch`
 - `graph-of`
 - `make-cell`
 - `make-computed`
+- `make-effect`
 - `make-graph`
 - `make-propagator`
+- `make-resource-scope`
+- `on-dispose`
 - `propagator`
 - `recompute`
 - `remove-propagator`
+- `resource-scope`
 - `unwatch`
 - `watch`
 - `with-cell-lock`

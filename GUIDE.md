@@ -149,17 +149,64 @@ Use `component-mounted` to set initial state based on session context:
 
 ### Resource cleanup on unmount
 
-Use `component-unmounted` to release resources when the session expires:
+Register cleanup when acquiring a resource. The component owns this
+subscription and the application-provided timer cancellation function:
 
 ```lisp
-(defmethod fluxion.components:component-unmounted ((w worker-view) session)
-  (declare (ignore session))
-  (when (worker-poll-thread w)
-    (setf (worker-stop-flag w) t)))
+(defmethod fx:component-mounted ((view worker-view) session)
+  (let ((timer (start-poller view)))
+    (fx:on-dispose view (lambda () (cancel-poller timer))))
+  (fx:make-effect (list (status-cell view))
+                  (lambda (status)
+                    (fx:push-event session (status-event status)))
+                  :owner view))
 ```
 
-Unmount runs after registry removal, outside the session table lock. Errors
-are caught, but a slow callback can still delay the remaining cleanup work.
+`start-poller`, `cancel-poller`, `status-cell` and `status-event` are
+application functions. Stop and join background workers cooperatively;
+Fluxion does not kill threads or infer cancellation from a variable name.
+The [counter clock](examples/counter.lisp) is a runnable example with
+one app-wide ticker instead of a thread per session.
+
+- `make-effect` returns a handle. Call `(fx:dispose handle)` to unsubscribe
+  early. `watch` also accepts `:owner`; `connect` defaults to its component.
+  Use `on-dispose` for other resources such as `remove-propagator`.
+- On expiry, failed mount or `stop`, the session stops accepting streams.
+  Fluxion calls `component-unmounted` for factory components, then disposes
+  those components and attached descendants outside the registry lock.
+  A factory that fails before returning must unwind its own allocations.
+- `remove-child` only detaches. If the child is not a reusable session
+  component, explicitly dispose resources that are permanently discarded.
+  Global components registered with `register-component` remain caller-owned.
+- A standalone `make-resource-scope` follows the same cleanup rules.
+  Disposal is idempotent. Callbacks run newest first, outside the scope
+  lock. Late registrations run immediately. All cleanups are attempted
+  before the first error is re-signalled; session teardown logs errors and
+  continues. Avoid waiting for workers or disposing foreign subscriptions
+  while holding a graph lock.
+
+### Choosing a notification phase
+
+Use a computed cell for a pure derived value. Use `watch` for synchronous
+feedback under the graph lock. Use `make-effect` for a final notification.
+Its nonempty input list must share a graph. There is no initial call.
+Each argument is the final value of the corresponding input. Notification
+is suppressed when all inputs return to their original values.
+
+Effects run on the writing thread after the outer graph lock is released.
+A slow callback can delay that thread, including a Woo request handler.
+To hand off work, supply `:scheduler` with a function accepting a
+zero-argument job. For example, `:scheduler (lambda (job) (enqueue jobs job))`
+uses an application queue. Execute each job once outside locks. The queue
+owns ordering, error handling, capacity limits and removal of stale jobs.
+A job whose owner was disposed before execution skips its callback.
+Disposal cannot interrupt a callback already in progress.
+
+Concurrent writers may run effects concurrently. Use the captured arguments
+rather than reading cells again for the same snapshot. Pass immutable data:
+Fluxion does not deep-copy values. A Lattice effect is not a database
+commit notification or guaranteed delivery. Use `fluxion.db:after-commit`
+to publish a committed snapshot, then let effects react to that publication.
 
 ### Pushing state on SSE connect
 

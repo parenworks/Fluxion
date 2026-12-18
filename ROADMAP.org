@@ -14,9 +14,10 @@ Implemented on the integration branch. Shared by default; opt in with
 =:reactive-scope :session=. See [[file:LATTICE.org::*Session graph benchmark][benchmark]] and the blocked-graph regression.
 Request throughput and sustained load remain separate work.
 
-** TODO Explicit effect scheduling and resource disposal
-Define when effects run, who owns them and how to dispose of subscriptions,
-timers and background work on unmount. Test repeated mount/unmount cycles.
+** DONE Explicit effect scheduling and resource disposal
+Implemented on the integration branch. See [[file:LATTICE.org::*Effect delivery][effect delivery]] and the
+[[file:examples/counter.lisp][owned clock subscription]]. Verified repeated mount, reconnect, expiry,
+failed mount, worker cleanup and application stop on live sessions.
 
 ** TODO Browser reconnection and missed-update recovery
 Disconnect a real browser mid-update, change server state, then reconnect.

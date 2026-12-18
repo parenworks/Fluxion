@@ -99,7 +99,8 @@ fluxion/
     protocol.lisp          ; SSE/JSON event protocol
     events.lisp            ; event type constructors
     signals.lisp           ; server-side signal store
-    cells.lisp             ; Lattice: cells, computed cells, propagators
+    resources.lisp         ; resource scopes and disposal
+    cells.lisp             ; Lattice: cells, computed cells, propagators, effects
     components.lisp        ; CLOS component model, defaction, defcomponent
     render.lisp            ; Spinneret rendering helpers
     session.lisp           ; session management and component lookup
@@ -211,7 +212,7 @@ Components have optional lifecycle callbacks that fire at key points in the sess
         (start-background-poll w session)))
 
 (defmethod fluxion.components:component-unmounted ((w my-widget) session)
-  "Called when the session is being reaped."
+  "Called before the session component is discarded."
   (when (widget-timer w)
     (stop-timer (widget-timer w))))
 
@@ -221,10 +222,14 @@ Components have optional lifecycle callbacks that fire at key points in the sess
 ```
 
 - **`component-mounted`** - fires once when the factory creates the component for a new session. Use for per-session initialisation.
-- **`component-unmounted`** - fires when the session is reaped. Use for cleanup (cancel timers, close resources). Errors are caught and do not prevent reaping.
-- **`component-connected`** - fires each time the browser opens (or re-opens) the EventSource connection. Use to push initial state or start per-session background work.
+- **`component-unmounted`** - fires on expiry, app stop or failed mount for factory components already returned. Owned resources are disposed even if the hook signals an error.
+- **`component-connected`** - fires each time the browser opens (or re-opens) the EventSource connection. Push current state here, not a new long-lived subscription.
 
 All three have no-op default methods on `component`, so you only override what you need.
+
+Components are resource scopes. Pass `:owner component` to `make-effect`
+or `watch`, or register a cancellation function with `on-dispose`. Connected
+cell slots already belong to their component. See [resource cleanup](GUIDE.md#resource-cleanup-on-unmount).
 
 ## Component Composition
 
@@ -669,7 +674,7 @@ This is what makes `data-on-input` viable for live-as-you-type updates. Each key
 
 ## Lattice: Reactive Engine
 
-Fluxion's reactive layer is called Lattice (package `fluxion.cells`, aliased as `fluxion.lattice`). Three building blocks.
+Fluxion's reactive layer is called Lattice (package `fluxion.cells`, aliased as `fluxion.lattice`).
 
 ### Cells
 
@@ -765,14 +770,30 @@ produce a single patch after feedback settles. Code that needs the old
 intermediate notifications can dynamically bind
 `fluxion.cells:*implicit-transactions*` to `nil` during migration.
 
-You can also batch multiple source cell changes into a single transaction:
+### Effects
+
+Use `watch` to participate in feedback. Use `make-effect` for work that
+needs the final values after feedback and rendering, outside the graph lock.
 
 ```lisp
-(fluxion.cells:with-transaction
-  (setf (fluxion.cells:cell-value x) 10)
-  (setf (fluxion.cells:cell-value y) 20))
-;; Anything depending on both x and y recomputes once with both new values.
+(let* ((price (fx:make-cell 5))
+       (quantity (fx:make-cell 2))
+       (owner (fx:make-resource-scope)))
+  (unwind-protect
+       (progn
+         (fx:make-effect (list price quantity)
+                         (lambda (p q) (format t "Total: ~D~%" (* p q)))
+                         :owner owner)
+         (fx:with-transaction
+           (setf (fx:cell-value price) 8
+                 (fx:cell-value quantity) 3))) ; prints Total: 24 once
+    (fx:dispose owner)))
 ```
+
+The [live clock](examples/counter.lisp) uses a shared source to push time
+to independent session graphs. Each component owns one subscription across
+reconnects. `tools/test-browser` checks both backends and verifies that no
+clock subscriptions remain after stop.
 
 ### Thread Safety
 
