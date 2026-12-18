@@ -200,6 +200,7 @@
 (test lifecycle-connected-called-on-sse
   "component-connected fires when a real SSE connection is established."
   (let* ((widget-ref nil)
+         #+(and linux sbcl) (tcp-no-delay nil)
          (port (+ 19800 (random 100)))
          (app (fluxion.server:make-fluxion-app :port port :server :hunchentoot)))
     (fluxion.server:register-component-factory app "lifecycle-widget"
@@ -209,7 +210,12 @@
           w)))
     (fluxion.server:start app
       (lambda (app session env)
-        (declare (ignore app env))
+        (declare (ignore app) (ignorable env))
+        ;; Inspect the accepted socket rather than asserting a timing threshold.
+        #+(and linux sbcl)
+        (setf tcp-no-delay
+              (usocket:socket-option
+               (clack.handler.hunchentoot::client-socket (getf env :clack.io)) :tcp-nodelay))
         (list 200 '(:content-type "text/html")
               (list (format nil "<html><body>~A</body></html>"
                             (fluxion.components:render
@@ -224,6 +230,7 @@
                (dex:get (format nil "http://127.0.0.1:~D/" port))
              (declare (ignore body status))
              (let ((cookie (gethash "set-cookie" headers)))
+               #+(and linux sbcl) (is-true tcp-no-delay)
                (is (not (null widget-ref)))
                (is (= 1 (length (widget-mount-log widget-ref))))
                (is (null (widget-connect-log widget-ref)))

@@ -387,6 +387,20 @@ HTML page response."
 ;;; Start / Stop
 ;;; -------------------------------------------------------
 
+#+(and linux sbcl)
+(defun wrap-hunchentoot-transport (handler)
+  ;; Clack writes headers and body separately. Nagle plus delayed ACKs can
+  ;; stall small keep-alive responses for ~40 ms. Scope the option to our
+  ;; own acceptor, not a process-wide Hunchentoot method. Older adapters
+  ;; may not bind the client socket.
+  (let ((socket-var (find-symbol "*CLIENT-SOCKET*" :clack.handler.hunchentoot)))
+    (if socket-var
+        (lambda (env)
+          (when (and (boundp socket-var) (symbol-value socket-var))
+            (setf (usocket:socket-option (symbol-value socket-var) :tcp-nodelay) t))
+          (funcall handler env))
+        handler)))
+
 (defgeneric start (app page-handler &key)
   (:documentation "Start the Fluxion application server. FLUXION-APP accepts
 :PORT and :SERVER overrides, :ADDRESS (default 127.0.0.1) and :DEBUG (default T)."))
@@ -404,6 +418,9 @@ HTML page response."
       (setf (app-session-generation app) (gensym))))
   (setf (app-started-at app) (get-universal-time))
   (let ((clack-app (wrap-handler (make-clack-app app page-handler) app)))
+    #+(and linux sbcl)
+    (when (eq (app-server app) :hunchentoot)
+      (setf clack-app (wrap-hunchentoot-transport clack-app)))
     (setf (app-handler app)
           (clack:clackup clack-app
                          :port (app-port app)

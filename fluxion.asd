@@ -26,6 +26,7 @@
                "babel"
                "ironclad"
                "bordeaux-threads"
+               "usocket"
                "hunchentoot"
                "clack-handler-hunchentoot"
                "cffi"
