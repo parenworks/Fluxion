@@ -38,6 +38,7 @@
     (set-rows "/test/insert" '((4 "four") (2 "revised") (1 "one")))
     (set-rows "/test/reorder" '((2 "again") (4 "four") (1 "one")))
     (set-rows "/test/delete" '((1 "one") (4 "four")))
+    (set-rows "/test/add-one" '((1 "one") (5 "five") (4 "four")))
     (set-rows "/test/clear-rows" nil))
   (register-action app "/test/disconnect"
     (lambda (app params)

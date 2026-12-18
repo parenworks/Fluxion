@@ -298,6 +298,8 @@ snapshot. Send the revision label last so it never announces a missing row.
 the DOM updates atomic. Use a single parent patch if the browser must
 never show an intermediate state. `inner` replaces child nodes and parses
 HTML: escape user content and prefer morphing for editable controls.
+For smaller messages without changing the application events, see
+[compact patch streams](#compact-patch-streams).
 
 Keep a full render of an authorised recovery root, including the target
 IDs, for initial load, reconnect and overflow. Only reuse a batch across
@@ -623,7 +625,7 @@ Understanding the SSE connection flow:
 2. Client runtime opens `EventSource` to `/sse?sync=1&since=` with the session cookie
 3. Server installs the new queue, closes the previous one and calls `component-connected`
 4. Client applies a `fluxion-sync` frame containing authorized recovery roots
-5. Server pushes normal events and sends a `fluxion-cursor` after each batch
+5. By default the server pushes normal events and sends a `fluxion-cursor` after each batch
 6. On disconnect, the client reconnects with its last processed cursor and exponential backoff
 
 **Backoff schedule:** 1s → 2s → 4s → 8s → 16s → 30s (cap). Jitter prevents multiple tabs from reconnecting simultaneously. After 50 failed attempts, a manual reconnect button appears.
@@ -631,6 +633,37 @@ Understanding the SSE connection flow:
 **Server keepalive:** An idle stream sends an SSE comment (`: keepalive`) after at most five seconds of queue wait, or sooner for short session TTLs.
 
 **Session expiry:** Requests and active SSE streams refresh the session. An idle tab with a working stream can keep a session alive. After disconnect, normal expiry and reaping apply.
+
+### Compact patch streams
+
+For a page with frequent patches, rebuild the client with
+`(fluxion.client:build-client)` and opt in using the page head:
+
+```lisp
+(fx:render-page :title "Tasks" :body-html board-html
+                :csrf-token (fx:session-csrf-token session)
+                :head-html "<meta name=\"fluxion-stream\" content=\"compact-v1\">")
+```
+
+The browser adds `compact=1` to its sync request. A compatible server can
+send several patches and their final cursor as one `fluxion-batch` event.
+The same `push-events`, `push-component-patch` and collection APIs work in
+both formats. Single keyed moves, insertions and deletions can send a key
+and destination instead of the complete order. The full order remains
+available for more complex changes.
+
+Keep the default if your application listens directly for individual
+`fluxion-patch`, `fluxion-keyed` or `fluxion-cursor` events. A compact
+stream can still contain regular events. A custom event, application
+event ID or retry field makes the whole queued group use regular framing.
+Initial renders, recovery snapshots, POST responses and unsynchronised
+`/sse` clients are unchanged. The page setting does not enable replay,
+atomic DOM changes or browser acknowledgements.
+
+An older runtime ignores the meta tag and an older server ignores the
+query option. Both must already support any component you use, including
+keyed collections. See the [wire format](ARCHITECTURE.org) and
+[measured costs](BENCHMARKS.md#p32c-compact-patch-streams).
 
 ### Recovery and drafts
 

@@ -303,6 +303,20 @@ even after user interaction (setAttribute alone does not update the display)."
               (when (and (@ focused set-selection-range) (not (= start nil)))
                 (chain focused (set-selection-range start end direction))))))))
 
+    (defun fluxion-edited-order (root edit)
+      ;; Derive the full order only after the keyed revision check. Reuse
+      ;; the same identity, draft and minimal-move logic as a full order.
+      (let* ((keys (chain -array (from (@ root children) fluxion-row-key)))
+             (key (aref edit 0)) (target (aref edit 1))
+             (old (chain keys (index-of key))))
+        (when (>= old 0) (chain keys (splice old 1)))
+        (cond
+          ((and (= target -1) (>= old 0)) nil)
+          ((and (>= target 0) (<= target (@ keys length)))
+           (chain keys (splice target 0 key)))
+          (t (throw (new (-error "Keyed edit needs a fresh snapshot")))))
+        keys))
+
     (defun fluxion-handle-keyed (data)
       (let ((root (fluxion-qs (@ data selector))))
         (when root
@@ -314,8 +328,29 @@ even after user interaction (setAttribute alone does not update the display)."
             (let ((template (chain document (create-element "template"))))
               (setf (@ template inner-h-t-m-l) (chain (@ data rows) (join "")))
               (fluxion-reconcile-rows root (chain -array (from (@ template content children)))
-                                      (@ data order)))
+                                      (if (@ data edit)
+                                          (fluxion-edited-order root (@ data edit))
+                                          (@ data order))))
             (chain root (set-attribute "data-fluxion-keyed" (@ data to)))))))
+
+    (defun fluxion-handle-batch (data)
+      (let ((i 1))
+        (loop while (< i (@ data length)) do
+          (let* ((op (aref data i)) (kind (aref op 0)) (selector (aref op 1)))
+            (cond
+              ((string= kind "p")
+               (fluxion-handle-patch
+                (create :selector selector :fragment (aref op 2) :mode (aref op 3))))
+              ((or (string= kind "k") (string= kind "e"))
+               (let ((from (aref op 2)))
+                 (fluxion-handle-keyed
+                  (create :selector selector :from from :to (+ from 1) :rows (aref op 3)
+                          :order (when (string= kind "k") (aref op 4))
+                          :edit (when (string= kind "e") (aref op 4))))))
+              (t (throw (new (-error "Unknown compact patch"))))))
+          (incf i)))
+      ;; A failed operation takes the reconnect path without advancing.
+      (setf *fluxion-sse-cursor* (aref data 0)))
 
     (defun fluxion-patch-morph (selector fragment)
       "Morph the element matching SELECTOR to match FRAGMENT.
@@ -796,6 +831,7 @@ STATE is one of: reconnecting, lost, connected."
               (chain console (log "Fluxion SSE: synchronized" (@ data reason))))
              ((string= kind "fluxion-cursor")
               (setf *fluxion-sse-cursor* (@ data revision)))
+             ((string= kind "fluxion-batch") (fluxion-handle-batch data))
              ((string= kind "fluxion-expired")
               (chain source (close))
               (setf *fluxion-event-source* nil)
@@ -814,7 +850,9 @@ Uses exponential backoff with jitter on connection failure."
       (when *fluxion-sse-reconnect-timer*
         (clear-timeout *fluxion-sse-reconnect-timer*)
         (setf *fluxion-sse-reconnect-timer* nil))
-      (let ((source (new (-event-source (+ "/sse?sync=1&since=" *fluxion-sse-cursor*)))))
+      (let* ((compact (fluxion-qs "meta[name=fluxion-stream][content=compact-v1]"))
+             (source (new (-event-source (+ "/sse?sync=1&since=" *fluxion-sse-cursor*
+                                            (if compact "&compact=1" ""))))))
         (setf *fluxion-event-source* source)
         (setf (@ source onerror)
               (lambda ()
@@ -824,7 +862,7 @@ Uses exponential backoff with jitter on connection failure."
                   (fluxion-schedule-reconnect))))
         (chain (array "fluxion-patch" "fluxion-keyed" "fluxion-remove" "fluxion-append" "fluxion-prepend"
                       "fluxion-signals" "fluxion-script" "fluxion-redirect"
-                      "fluxion-sync" "fluxion-cursor" "fluxion-expired")
+                      "fluxion-sync" "fluxion-cursor" "fluxion-batch" "fluxion-expired")
                (for-each
                 (lambda (kind)
                   (chain source (add-event-listener kind

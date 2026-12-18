@@ -182,8 +182,8 @@ published first, retry against that view. Publish to the session queue
 and swap the view under the collection lock. No user rendering or socket
 I/O occurs there. Disposal detaches the effect and releases the view.
 
-=fluxion-keyed= sends =from= and =to= collection revisions, changed row
-HTML and, only for structural changes, the complete =order= of keys.
+The default =fluxion-keyed= event sends =from= and =to= collection revisions,
+changed row HTML and, only for structural changes, the complete =order= of keys.
 The revision advances on visible changes, not every source write. It is
 distinct from the session cursor. An already covered delta is ignored;
 a gap takes the normal reconnect path. Register an authorised recovery
@@ -331,7 +331,7 @@ Publication and queue replacement share the session stream lock. Install
 the new queue before rendering. =push-events= appends a nonempty list
 under one queue lock and wakes the reader once. The session revision
 still advances per event. A reader cannot drain a prefix mid-enqueue,
-but the browser still receives distinct SSE events. Drain events together
+but the browser normally receives distinct SSE events. Drain events together
 with the final revision and a reset-on-drain overflow flag. Never render
 or perform I/O under either lock. Normal batches retain application event
 IDs and end with =fluxion-cursor=. On overflow, discard the incomplete
@@ -348,6 +348,35 @@ This repairs current state for opted-in components. It is not an atomic
 multi-component snapshot, multi-tab fan-out, offline editing or replay.
 Applications must still coordinate concurrent writes and persist business
 events. See [[file:GUIDE.md][the guide]] and [[file:tools/browser-fixture.lisp][the isolated browser fixture]].
+
+** Compact patch streams
+
+Only ~/sse?sync=1&compact=1~ opts a connection into compact-v1. No
+session capability persists across queue replacement. After checking
+overflow, the writer may encode one entire queue drain as =fluxion-batch=.
+The JSON array starts with the final stream revision followed by ordered
+operations. The client advances the cursor only after processing them all.
+
+| Operation | Array fields |
+|-----------+------------------------------------------------------------|
+| p         | tag, selector, HTML fragment, patch mode                   |
+| k         | tag, selector, prior collection revision, rows, optional order |
+| e         | tag, selector, prior collection revision, rows, [key, index] |
+
+The collection revision advances by one per visible change, independent
+of the stream revision. For a single structural edit, compare the first
+mismatched keys. Ignore one candidate key at a time and require all other
+keys to match in order. A nonnegative index is the final position after
+removing any old occurrence; -1 means remove. Otherwise use the complete
+order, including an empty array for clearing. The client checks the prior
+revision before deriving a new order and uses the normal keyed reconciler.
+A gap takes the snapshot path, not a replay of earlier operations.
+
+The queue still holds ordinary events, not encoded bytes. IDs, retry
+fields and unsupported events cause the entire drain to retain normal
+framing and its trailing cursor. Keepalives, sync, expiry and action
+responses never use the compact envelope. This is a wire optimisation,
+not a reduction in the retained size of a collection or its queue.
 
 * Compatibility and release gates
 

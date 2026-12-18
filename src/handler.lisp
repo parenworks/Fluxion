@@ -184,12 +184,13 @@ Returns a Clack response or NIL if the path is not an action route."
 ;;; -------------------------------------------------------
 
 (defun stream-cursor (env)
-  "NIL for the original SSE protocol, an empty string for the first sync."
+  "Return a sync cursor and optional compact-v1 support for this connection."
   (let ((query (getf env :query-string)))
     (when query
       (let ((params (quri:url-decode-params query)))
         (when (equal "1" (cdr (assoc "sync" params :test #'string=)))
-          (or (cdr (assoc "since" params :test #'string=)) ""))))))
+          (values (or (cdr (assoc "since" params :test #'string=)) "")
+                  (equal "1" (cdr (assoc "compact" params :test #'string=)))))))))
 
 (defun stream-control (type data)
   (format-sse-event (make-instance 'sse-event :type type :data data)))
@@ -222,7 +223,36 @@ Returns a Clack response or NIL if the path is not an action route."
                     `(("revision" . ,revision) ("reason" . ,reason)
                       ("patches" . ,(coerce (nreverse patches) 'vector))))))
 
-(defun send-stream-batch (app session queue send cursor timeout)
+(defun compact-operation (event)
+  ;; Preserve application SSE metadata and custom payloads verbatim.
+  (unless (or (event-id event) (event-retry event))
+    (let ((data (event-data event)))
+      (flet ((field (name) (cdr (assoc name data :test #'equal))))
+        (cond
+          ((typep event 'fluxion.components::keyed-event)
+           (let ((edit (fluxion.components::keyed-event-edit event))
+                 (selector (field "selector")) (from (field "from"))
+                 (rows (field "rows")) (order (field "order")))
+             (cond (edit (vector "e" selector from rows edit))
+                   (order (vector "k" selector from rows order))
+                   (t (vector "k" selector from rows)))))
+          ((and (equal (event-type event) +patch-elements+)
+                (alexandria:proper-list-p data) (= (length data) 3)
+                (every #'consp data)
+                (stringp (field "selector")) (stringp (field "fragment"))
+                (stringp (field "mode")))
+           (vector "p" (field "selector") (field "fragment") (field "mode"))))))))
+
+(defun compact-batch (events revision)
+  "Encode a whole drain or fall back as a unit. Never split a cursor boundary."
+  (let ((payload (make-array (1+ (length events)))))
+    (setf (aref payload 0) revision)
+    (loop for event in events for i from 1
+          do (setf (aref payload i)
+                   (or (compact-operation event) (return-from compact-batch nil))))
+    (make-instance 'sse-event :type "fluxion-batch" :data payload)))
+
+(defun send-stream-batch (app session queue send cursor timeout &optional compact)
   (multiple-value-bind (events revision overflow) (dequeue-all-events queue :timeout timeout)
     (cond
       ((eq-closed-p queue) nil)
@@ -231,6 +261,8 @@ Returns a Clack response or NIL if the path is not an action route."
        ;; A suffix of deltas is unsafe on a stale DOM. Never replay commands.
        (send-stream-text send (stream-snapshot app session revision "overflow")))
       (t
+       (let ((batch (and cursor compact (compact-batch events revision))))
+         (when batch (return-from send-stream-batch (send-stream-event send batch))))
        (dolist (event events)
          (send-stream-event send event))
        ;; Keep application SSE ids intact. This marker follows the events it covers.
@@ -247,7 +279,7 @@ Returns a Clack response or NIL if the path is not an action route."
             (multiple-value-prog1 (progn ,@body) (setf ,done t))
          (unless ,done (close-event-queue ,queue))))))
 
-(defun stream-response (app session env cursor queue revision)
+(defun stream-response (app session env cursor queue revision compact)
   ;; The queue already exists: pushes during connection follow the snapshot.
   (maphash (lambda (id c)
              (declare (ignore id))
@@ -278,7 +310,7 @@ Returns a Clack response or NIL if the path is not an action route."
                                (cond ((zerop (length cursor)) "initial")
                                      ((string= cursor (write-to-string revision)) "reconnect")
                                      (t "gap")))))
-                       (t (send-stream-batch app session queue send cursor timeout)))))
+                       (t (send-stream-batch app session queue send cursor timeout compact)))))
           (serve-stream (app-server app) app env queue writer #'batch cursor period))))))
 
 (defmethod serve-stream (backend app env queue writer batch initial-p period)
@@ -294,25 +326,28 @@ Returns a Clack response or NIL if the path is not an action route."
     (ignore-errors (funcall writer nil :close t))))
 
 (defun open-session-stream (app env)
-  (let* ((cursor (stream-cursor env))
-         (existing (get-or-create-session app env :existing-only t))
+  (multiple-value-bind (cursor compact) (stream-cursor env)
+    (start-session-stream app env cursor compact)))
+
+(defun start-session-stream (app env cursor compact)
+  (let* ((existing (get-or-create-session app env :existing-only t))
          (session (or existing (unless cursor
                                  (make-instance 'session :id (generate-session-id)))))
          (*current-session* session))
     (unless session
-      (return-from open-session-stream
+      (return-from start-session-stream
         (list 200 '(:content-type "text/event-stream" :cache-control "no-store")
               (list (stream-control "fluxion-expired" '(("reason" . "expired")))))))
     (multiple-value-bind (queue revision) (install-event-queue session (app-stream-budget app))
       (unless queue
-        (return-from open-session-stream
+        (return-from start-session-stream
           '(503 (:content-type "text/plain" :cache-control "no-store" :retry-after "1"
                  :connection "close")
             ("Fluxion stream capacity reached"))))
       (with-stream-handoff (queue)
         (unless existing (mount-session app session))
         (with-graph ((session-graph session))
-          (prog1 (stream-response app session env cursor queue revision)
+          (prog1 (stream-response app session env cursor queue revision compact)
             (save-request-session app session)))))))
 
 (defun revisioned-response (session response)

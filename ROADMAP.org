@@ -105,11 +105,12 @@ Rendering boundaries are explicit, not inferred from application code.
 ** DONE P3.2b Reactive keyed collections
 [[file:GUIDE.md][Session-owned keyed rows]] preserve identity, focus and row-local drafts
 through reorder and gap recovery. [[file:BENCHMARKS.md][Payload measurements]] distinguish
-changed rows from structural edits, which still transmit all keys.
+changed rows from structural edits in the default format.
 
-** TODO P3.2c Patch encoding and network efficiency
-Measure remaining envelope and transport costs before changing the
-protocol. Preserve recovery and compatibility with existing clients.
+** DONE P3.2c Patch encoding and network efficiency
+[[file:GUIDE.md][Opt-in compact-v1]] groups patches and the cursor, with single-key edits
+and legacy fallback. [[file:tools/compare/compact.jsonl][Matched browser trials]]: 2,504 bytes/edit at six viewers,
+22.0% less than targeted updates alone. No material RSS reduction.
 
 ** TODO P3.2d Memory and allocation profiling
 Separate startup and retained heap from per-session and per-stream costs.

@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const {chromium} = require('playwright-core');
 
-async function checkKeyed(page) {
+async function checkKeyed(page, compact) {
   const root = page.locator('#rows');
   const token = await page.locator('meta[name=fluxion-csrf]').getAttribute('content');
   const order = () => root.evaluate(el => [...el.children].map(row => row.dataset.fluxionKey));
@@ -14,10 +14,12 @@ async function checkKeyed(page) {
   };
   // The counter page has no collection. Mount its target, then request
   // the server's real full snapshot without replacing the page.
-  await page.evaluate(() => {
+  await page.evaluate(enable => {
+    if (enable) document.head.insertAdjacentHTML('beforeend',
+      '<meta name="fluxion-stream" content="compact-v1">');
     document.body.insertAdjacentHTML('beforeend', '<ul id="rows"></ul>');
     fluxionReconnect();
-  });
+  }, compact);
   await page.locator('#rows[data-fluxion-keyed="0"]').waitFor();
   assert.deepEqual(await order(), ['1', '2', '3']);
   await page.evaluate(() => {
@@ -37,7 +39,12 @@ async function checkKeyed(page) {
       };
     }
     window.moves = [];
+    window.batches = [];
     FLUXIONEVENTSOURCE.addEventListener('fluxion-keyed', e => window.moves.push(JSON.parse(e.data)));
+    FLUXIONEVENTSOURCE.addEventListener('fluxion-batch', e => {
+      const [, ...ops] = JSON.parse(e.data);
+      window.batches.push(...ops.filter(op => op[1] === '#rows'));
+    });
   });
   const intact = async () => {
     assert.deepEqual(await page.evaluate(() => [
@@ -53,7 +60,15 @@ async function checkKeyed(page) {
   await intact();
   await post('insert', 2);
   assert.deepEqual(await order(), ['4', '2', '1']);
-  assert.deepEqual(await page.evaluate(() => moves.map(m => m.rows.length)), [0, 2]);
+  if (compact) {
+    const ops = await page.evaluate(() => batches);
+    assert.deepEqual(ops[0], ['e', '#rows', 0, [], ['1', 2]]);
+    assert.equal(ops[1][0], 'k');
+    assert.equal(ops[1][3].length, 2);
+    assert.deepEqual(ops[1][4], ['4', '2', '1']);
+  } else {
+    assert.deepEqual(await page.evaluate(() => moves.map(m => m.rows.length)), [0, 2]);
+  }
   assert.equal(await root.locator('span').nth(1).innerText(), 'revised');
   await intact();
   await page.evaluate(() => {
@@ -72,10 +87,25 @@ async function checkKeyed(page) {
   assert.deepEqual(await order(), ['1', '4']);
   assert.equal(await page.evaluate(() => second.isConnected), false);
   assert.equal(await root.locator('input').first().inputValue(), 'first draft');
+  await post('add-one', 5);
+  assert.deepEqual(await order(), ['1', '5', '4']);
+  await post('delete', 6);
+  assert.deepEqual(await order(), ['1', '4']);
   await root.locator('[data-fluxion-key="4"] button').click();
-  await page.locator('#rows[data-fluxion-keyed="5"]').waitFor({state: 'attached'});
+  await page.locator('#rows[data-fluxion-keyed="7"]').waitFor({state: 'attached'});
   assert.deepEqual(await order(), []);
-  console.log('PASS keyed moves, insert, update, draft isolation, selection, gap, delete and empty');
+  if (compact) {
+    await page.evaluate(() => { document.querySelector('#rows').dataset.fluxionKeyed = '0'; });
+    const sync = page.waitForEvent('console', {
+      predicate: msg => msg.text() === 'Fluxion SSE: synchronized gap',
+    });
+    await post('add-one');
+    await sync;
+    assert.deepEqual(await order(), ['1', '5', '4']);
+    await post('delete', 9);
+    assert.deepEqual(await order(), ['1', '4']);
+  }
+  console.log(`PASS ${compact ? 'compact' : 'legacy'} keyed moves, inserts, drafts, selection, recovery and deletes`);
 }
 
 async function checkRecovery(page, counter) {
@@ -210,7 +240,8 @@ async function check() {
       const before = await tab.locator('.clock-value').innerText();
       await tab.waitForFunction(old => document.querySelector('.clock-value').innerText !== old, before);
     }));
-    await checkKeyed(page);
+    await checkKeyed(other, false);
+    await checkKeyed(page, true);
     await checkRecovery(page, counter);
     assert.match(await negative.innerText(), /Count: -1 /);
     assert.deepEqual(errors, []);

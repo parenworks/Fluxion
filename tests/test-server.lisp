@@ -411,6 +411,40 @@ Each call creates a fresh queue, closing the previous one for SSE reconnect safe
     (is (search "event: fluxion-cursor" (first chunks)))
     (is (search "\"revision\":2" (first chunks)))))
 
+(test compact-stream-negotiation
+  (flet ((options (query)
+           (multiple-value-list (fluxion.server::stream-cursor (list :query-string query)))))
+    (is (equal '(nil) (options "compact=1")))
+    (is (equal '("" nil) (options "sync=1")))
+    (is (equal '("8" nil) (options "sync=1&since=8&compact=2")))
+    (is (equal '("8" t) (options "sync=1&since=8&compact=1")))))
+
+(test compact-stream-metadata-and-fallback
+  (let* ((session (make-instance 'fx:session :id "test"))
+         (row (fx:make-patch-event "#row" "a" :mode "inner"))
+         (summary (fx:make-patch-event "#sum" "s")))
+    (flet ((drain (events compact)
+             (let ((queue (fluxion.server::make-event-queue)) (chunks nil))
+               (fluxion.server::enqueue-events queue events)
+               (fluxion.server::send-stream-batch
+                nil session queue (lambda (s) (push s chunks)) "" 0 compact)
+               (nreverse chunks))))
+      (let* ((events (list row summary))
+             (legacy (drain events nil)) (compact (drain events t)))
+        (is (= 3 (length legacy)))
+        (is (search "event: fluxion-cursor" (third legacy)))
+        (is (= 1 (length compact)))
+        (is (search "event: fluxion-batch" (first compact)))
+        (is (search "[2,[\"p\",\"#row\",\"a\",\"inner\"],[\"p\",\"#sum\",\"s\",\"morph\"]]"
+                    (first compact))))
+      (dolist (special (list (fx:make-patch-event "#name" "v" :id "keep-42")
+                             (fx:make-remove-event "#old")
+                             (make-instance 'fluxion.protocol:sse-event
+                                            :type "fluxion-patch" :retry 250
+                                            :data (fluxion.protocol:event-data row))))
+        (let ((events (list row special summary)))
+          (is (equal (drain events nil) (drain events t))))))))
+
 (test overflow-invalidates-one-batch
   (let* ((app (fx:make-fluxion-app))
          (session (fluxion.server::get-or-create-session app nil))
@@ -418,7 +452,7 @@ Each call creates a fresh queue, closing the previous one for SSE reconnect safe
          (chunks nil))
     (flet ((drain ()
              (fluxion.server::send-stream-batch
-              app session queue (lambda (chunk) (push chunk chunks)) "7" 0)))
+              app session queue (lambda (chunk) (push chunk chunks)) "7" 0 t)))
       (fluxion.server::enqueue-event queue (fx:make-remove-event "#old"))
       (fluxion.server::enqueue-event queue (fx:make-append-event "#old" "unsafe"))
       (drain)

@@ -24,7 +24,7 @@ const edits = Array(12).fill(0);
 function start() {
   let cmd, cwd = process.cwd();
   switch (stack) {
-    case 'fluxion': case 'fluxion-targeted':
+    case 'fluxion': case 'fluxion-targeted': case 'fluxion-compact':
       cmd = [...lisp, '--eval', '(require :asdf)', '--eval', '(push (truename "./") asdf:*central-registry*)',
         '--eval', '(mapc (function asdf:load-system) (quote (:fluxion :fluxion/client :fluxion/db-sqlite)))',
         '--load', 'tools/compare/board.lisp'];
@@ -38,7 +38,7 @@ function start() {
       break;
     default: throw Error(`Unknown stack ${stack}`);
   }
-  const mode = stack === 'fluxion-targeted' ? 'targeted' : 'full';
+  const mode = stack.startsWith('fluxion-') ? stack.slice('fluxion-'.length) : 'full';
   return spawn(cmd[0], cmd.slice(1), {cwd, stdio: ['pipe', 'pipe', 'inherit'],
     env: {...process.env, FX_BOARD_MODE: mode}});
 }
@@ -142,6 +142,12 @@ async function checkTargets(pages, step) {
   // Inspect real SSE events only outside the timed window.
   await viewer.evaluate(() => {
     window.patches = [];
+    window.batches = [];
+    window.FLUXIONEVENTSOURCE.addEventListener('fluxion-batch', event => {
+      const [revision, ...ops] = JSON.parse(event.data);
+      window.batches.push(revision);
+      for (const [kind, selector, , mode] of ops) window.patches.push([selector, kind === 'p' && mode]);
+    });
     window.FLUXIONEVENTSOURCE.addEventListener('fluxion-patch', event => {
       const {selector, mode} = JSON.parse(event.data);
       window.patches.push([selector, mode]);
@@ -150,6 +156,8 @@ async function checkTargets(pages, step) {
   const {task} = await edit(pages, step + 2);
   assert.deepEqual(await viewer.evaluate(() => window.patches),
     [[`#task-${task}`, 'inner'], ['#summary', 'inner']]);
+  assert.deepEqual(await viewer.evaluate(() => window.batches),
+    stack === 'fluxion-compact' ? [await viewer.evaluate(() => window.FLUXIONSSECURSOR)] : []);
 }
 
 async function correctness(browser, pages) {
@@ -167,7 +175,8 @@ async function correctness(browser, pages) {
   pages.push(await open(browser));
   const rejoinMs = ms(performance.now() - start);
   await edit(pages, warmup + samples + 4);
-  if (stack === 'fluxion-targeted') await checkTargets(pages, warmup + samples + 5);
+  if (stack === 'fluxion-targeted' || stack === 'fluxion-compact')
+    await checkTargets(pages, warmup + samples + 5);
   const db = new DatabaseSync('/tmp/tasks.db', {readOnly: true});
   assert.deepEqual(db.prepare('SELECT edits FROM tasks ORDER BY id').all().map(row => row.edits), edits);
   db.close();

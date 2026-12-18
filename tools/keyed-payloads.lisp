@@ -18,9 +18,10 @@
                (setf renders 0 (fx:cell-value source) next)
                (let ((events (fluxion.server::dequeue-all-events queue :timeout 0)))
                  (assert (= 1 (length events)))
-                 (format t "~&~D ~A: ~D row renders, ~D keyed bytes, ~D full bytes~%"
+                 (format t "~&~D ~A: ~D row renders, ~D keyed bytes, ~D full bytes, ~D compact bytes~%"
                          count label renders (bytes (first events))
-                         (bytes (fx:make-patch-event "#tasks" (fx:render rows)))))))
+                         (bytes (fx:make-patch-event "#tasks" (fx:render rows)))
+                         (bytes (fluxion.server::compact-batch events (fluxion.server::eq-revision queue)))))))
       (unwind-protect
            (progn
              (fx:component-mounted rows session)

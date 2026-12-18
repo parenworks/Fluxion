@@ -109,8 +109,8 @@ Compare the UTF-8 length of one `fluxion-keyed` SSE event with one
 | 100 | 127 | 578 | 5,211 |
 | 1,000 | 127 | 5,979 | 52,913 |
 
-The edit rendered one row; rotation rendered none. Structural changes
-still send all keys. These are single event sizes, **not** loopback
+The edit rendered one row; rotation rendered none. In the default format
+structural changes send all keys. These are single event sizes, **not** loopback
 traffic or timings. They exclude stream cursors, HTTP and TCP overhead.
 The constant edit size here depends on using the same key and label in
 each run. To reproduce from the project root with ASDF configured:
@@ -119,6 +119,53 @@ each run. To reproduce from the project root with ASDF configured:
 (asdf:load-system "fluxion/web")
 (load "tools/keyed-payloads.lisp")
 ```
+
+## P3.2c: compact patch streams
+
+The [five-configuration run](tools/compare/README.md#compact-stream-comparison)
+uses the same twelve-row board, machine, runtimes, isolated loopback and
+SQLite tmpfs as P3.2. The two Fluxion variants differ only in the page's
+[compact stream opt-in](GUIDE.md#compact-patch-streams). Both send the
+changed row and summary. Competitors use the original implementations.
+
+Five rounds at each viewer count, rotating the starting configuration,
+15 warm-up edits and 100 measured edits per trial. All 50 trials passed:
+5,000 timed edits and 20,000 checked viewer states. Each row pools 500
+edits, taking the slowest viewer per edit before computing percentiles.
+Frame timing ends at a callback, not display scanout. Bytes are total
+loopback traffic per edit, including requests and acknowledgements.
+
+| Viewers | Stack | Last DOM ms (p50 / p95 / p99) | Last frame p95 ms | Bytes/edit | CPU ms/edit | RSS MiB |
+| ---: | --- | --- | ---: | ---: | ---: | ---: |
+| 2 | Fluxion targeted | 1.4 / 1.7 / 1.8 | 13.8 | 1,789 | 0.42 | 175.9 |
+| 2 | htmx | 1.8 / 2.3 / 2.4 | 17.4 | 1,894 | 0.46 | 65.2 |
+| 2 | Fluxion compact | 1.3 / 1.6 / 1.8 | 16.0 | 1,561 | 0.34 | 175.0 |
+| 2 | Datastar | 1.7 / 2.1 / 2.2 | 13.4 | 1,908 | 0.54 | 64.7 |
+| 2 | LiveView | 1.2 / 1.4 / 1.6 | 13.3 | 657 | 1.06 | 115.3 |
+| 6 | Fluxion targeted | 1.5 / 1.8 / 2.7 | 14.6 | 3,212 | 0.62 | 176.1 |
+| 6 | htmx | 2.0 / 2.5 / 2.7 | 17.8 | 3,738 | 0.46 | 66.3 |
+| 6 | Fluxion compact | 1.5 / 1.8 / 2.1 | 13.0 | 2,504 | 0.44 | 176.0 |
+| 6 | Datastar | 1.8 / 2.2 / 2.4 | 13.6 | 3,898 | 0.56 | 66.4 |
+| 6 | LiveView | 1.4 / 1.7 / 2.3 | 13.5 | 1,375 | 1.36 | 116.8 |
+
+Traffic fell in every Fluxion pair: 12.8% at two viewers and 22.0% at
+six. The latter saves 708 bytes per edit and meets the exploratory
+3,000-byte target. Six-viewer DOM p95 was unchanged. The frame p95 went
+up for two viewers and down for six, so this is not evidence of uniformly
+faster rendering. CPU tick resolution is coarse. LiveView still used the
+least traffic and Fluxion had the highest RSS. This is a paced local
+workload, not a capacity result or a production memory comparison.
+
+Keyed reorders are **not** part of the timed board. The separate
+[event probe](tools/keyed-payloads.lisp) produced compact edits of 103
+bytes at all three sizes and rotations of 61, 61 and 62 bytes for 12,
+100 and 1,000 rows. The 1,000-row rotation sends the moved key and index
+instead of a 5,979-byte default keyed event. The compact size includes
+its cursor, while the default event excludes the separate cursor.
+Complex permutations can still require the complete key order.
+
+Regenerate the extended table from [raw trials](tools/compare/compact.jsonl)
+with `node tools/compare/report.cjs tools/compare/compact.jsonl`.
 
 ## Transport scalability
 

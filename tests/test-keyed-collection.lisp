@@ -4,6 +4,36 @@
 (defun keyed-field (event name)
   (cdr (assoc name (fluxion.protocol:event-data event) :test #'string=)))
 
+(test keyed-compact-order-round-trip
+  ;; Include the empty list, inserts, deletes, moves in both directions
+  ;; and changes which cannot be represented by just one key.
+  (let ((orders nil) (edits 0) (fallbacks 0))
+    (labels ((visit (prefix remaining)
+               (push prefix orders)
+               (dolist (key remaining)
+                 (visit (cons key prefix) (remove key remaining)))))
+      (visit nil '("1" "b" "c" "quoted\"key")))
+    (dolist (old orders)
+      (dolist (new orders)
+        (let ((edit (fluxion.components::single-order-edit old new)))
+          (cond
+            (edit
+             (incf edits)
+             (let* ((key (aref edit 0)) (target (aref edit 1))
+                    (rest (remove key old :test #'equal))
+                    (result (if (minusp target) rest
+                                (append (subseq rest 0 target)
+                                        (cons key (nthcdr target rest))))))
+               (unless (equal result new)
+                 (fail "Wrong edit ~S for ~S -> ~S" edit old new))))
+            ((not (equal old new)) (incf fallbacks))))))
+    (is (plusp edits))
+    (is (plusp fallbacks))
+    (is (equalp #("a" 2) (fluxion.components::single-order-edit
+                          '("a" "b" "c") '("b" "c" "a"))))
+    (is (equalp #("c" 0) (fluxion.components::single-order-edit
+                          '("a" "b" "c") '("c" "a" "b"))))))
+
 (test keyed-collection-changes-and-lifetime
   (let* ((session (make-instance 'fx:session :id "rows"))
          (queue (fluxion.server:ensure-event-queue session))

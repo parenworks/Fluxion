@@ -662,6 +662,10 @@ Every browser automatically opens an EventSource connection to `/sse`. The serve
 (fluxion.server:push-component-patch session my-component)
 ```
 
+For pages with frequent small patches, [compact patch streams](GUIDE.md#compact-patch-streams)
+can combine the updates and cursor in one event. Enable this per page
+after rebuilding the client. The default event format remains unchanged.
+
 ### Example: live clock
 
 In the [counter](examples/counter.lisp), the ticker writes the current time

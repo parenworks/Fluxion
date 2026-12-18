@@ -9,7 +9,8 @@
                                :static-dir #p"/tmp/static/" :reactive-scope :session))
 (defvar *writer* (bt:make-lock "board updates"))
 (defvar *board* (make-cell nil))
-(defvar *patches* (when (equal "targeted" (uiop:getenv "FX_BOARD_MODE")) (make-cell nil)))
+(defvar *mode* (uiop:getenv "FX_BOARD_MODE"))
+(defvar *patches* (when (member *mode* '("targeted" "compact") :test #'equal) (make-cell nil)))
 
 (defun snapshot ()
   (mapcar (lambda (row) (cdar row))
@@ -85,6 +86,8 @@
   (list 200 '(:content-type "text/html")
         (list (render-page
                :title "Tasks" :csrf-token (session-csrf-token session)
+               :head-html (when (equal *mode* "compact")
+                            "<meta name=\"fluxion-stream\" content=\"compact-v1\">")
                :body-html
                (with-output-to-string (s)
                  (loop for id from 1 to 12 do

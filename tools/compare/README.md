@@ -95,6 +95,28 @@ row and summary selectors, in order. This additional probe is outside
 the timing and resource windows. Initial and recovery snapshots include
 the stable target IDs, so the extra markup is not free on reconnect.
 
+## Compact stream comparison
+
+`fluxion-compact` uses the same targeted board, client build and server
+as `fluxion-targeted`. Only the page's stream opt-in differs. Both must
+pass the same missed-edit probe. The last edit after recovery also checks
+the selector order, patch modes and presence or absence of a compact
+envelope. When compact, its cursor must match the one applied by the client.
+
+Run all five configurations with each occupying each position once at
+each viewer count. Use the same dependencies as the four-stack baseline.
+
+```bash
+STACKS="fluxion-targeted htmx fluxion-compact datastar liveview" ROUNDS=5 \
+  tools/benchmark-compare > /tmp/compact.jsonl
+node tools/compare/report.cjs /tmp/compact.jsonl
+```
+
+For only the two Fluxion paths, use `STACKS="fluxion-targeted fluxion-compact"`
+and an even number of rounds. The timed board toggles fixed labels; it
+does not measure keyed reordering. Use the separate
+[keyed event probe](../keyed-payloads.lisp) for that encoding.
+
 ## Protocol
 
 1. Run two and six viewers separately. Rotate stack order once per round

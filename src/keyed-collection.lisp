@@ -36,6 +36,29 @@ instance per session with an appropriate recovery policy."
 (defstruct keyed-view version revision order rows)
 (defstruct keyed-row item html)
 
+(defclass keyed-event (fluxion.protocol:sse-event)
+  ((edit :initarg :edit :reader keyed-event-edit)))
+
+(defun single-order-edit (before after)
+  "Return #(key final-index) for a single insertion, move or deletion (-1)."
+  ;; At the first mismatch, either the old key moved away or the new
+  ;; key moved here. Reject both candidates if any other pair changed.
+  (let ((start (mismatch before after :test #'equal)))
+    (when (and start after)
+      (let ((old (nthcdr start before)) (new (nthcdr start after)))
+        (flet ((same-except (a b key)
+                 (loop
+                   (when (equal key (car a)) (pop a))
+                   (when (equal key (car b)) (pop b))
+                   (unless (and a b) (return (eq a b)))
+                   (unless (equal (pop a) (pop b)) (return nil)))))
+          (cond
+            ((and new (same-except old new (car new)))
+             (vector (car new) start))
+            ((and old (same-except old new (car old)))
+             (let ((to (position (car old) new :test #'equal)))
+               (vector (car old) (if to (+ start to) -1))))))))))
+
 (defun row-key (collection item)
   (let* ((value (funcall (collection-key collection) item))
          (key (etypecase value (string value) (integer (format nil "~D" value)))))
@@ -76,8 +99,10 @@ instance per session with an appropriate recovery policy."
            (to (if publish (1+ from) from)))
       (values (make-keyed-view :version version :revision to :order order :rows rows)
               (when publish
-                (make-instance 'fluxion.protocol:sse-event
+                (make-instance 'keyed-event
                                :type fluxion.protocol:+patch-keyed+
+                               :edit (when reordered
+                                       (single-order-edit (keyed-view-order previous) order))
                                :data `(("selector" . ,(component-selector collection))
                                        ("from" . ,from) ("to" . ,to)
                                        ,@(when reordered `(("order" . ,(coerce order 'vector))))
