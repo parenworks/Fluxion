@@ -54,6 +54,8 @@
     (fluxion:with-graph (graph)
       (fluxion:with-transaction
         (signals fluxion:graph-mismatch (setf (fluxion:cell-value foreign) 99))
+        (signals fluxion:graph-mismatch (fx:cell-snapshot foreign))
+        (signals fluxion:graph-mismatch (fx:graph-epoch home))
         (signals fluxion:graph-mismatch (fluxion:with-graph (home) (fluxion:with-transaction nil)))
         (setf (fluxion:cell-value source) 1)))
     (is (= 10 (fluxion:cell-value foreign)))
@@ -79,6 +81,9 @@
                             (fluxion:with-transaction (incf (fluxion:cell-value source))))))))))
       (mapc #'bt:join-thread workers))
     (is (= 2001 (fluxion:cell-value output)))
+    (is (= 2001 (fx:graph-epoch graph)))
+    (is (= 2000 (fx:cell-version source)))
+    (is (= (fx:cell-changed-at source) (fx:cell-changed-at output)))
     (fluxion:remove-propagator link)
     (setf (fluxion:cell-value source) 0)
     (is (= 2001 (fluxion:cell-value output)))))

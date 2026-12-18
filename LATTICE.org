@@ -29,7 +29,8 @@ See [[file:ARCHITECTURE.org][Fluxion architecture]] for the boundary with storag
 | Propagator | Constraint consuming input cells and writing one or more outputs |
 | Connection | A cell-to-component subscription producing an HTML patch |
 | Round | One settlement pass, possibly followed by feedback writes |
-| Epoch | Proposed identifier of one outer update, not a database revision |
+| Epoch | Graph-local clock of an outer update, not a database revision |
+| Version | Number of accepted changes to a particular cell since construction |
 
 For =x -> y=, y depends on x. The height of a source is zero. A computed
 cell has height one plus the maximum height of its inputs (zero for an
@@ -70,6 +71,44 @@ A graph is a unit of consistency. Select it without acquiring a lock:
 write finishes. [[file:tests/test-lifecycle.lisp][Session tests]] also block a factory while a different
 request looks up an existing session. The timeouts bound failed tests,
 not the performance contract.
+
+* Logical epochs and cell versions
+
+Each graph starts at epoch zero. The first accepted change in an outer
+transaction advances its clock once. Nested transactions, propagators and
+feedback share that epoch. Empty transactions and writes rejected by the
+cell's equality test do not advance it. Unobserved sources count too.
+An effect writing after settlement starts another update. In legacy
+immediate mode each changed source write outside a batch advances time.
+
+#+begin_src lisp
+(fluxion.lattice:with-graph ((fluxion.lattice:make-graph))
+  (let* ((x (fluxion.lattice:make-cell 1))
+         (odd (fluxion.lattice:make-computed
+               (lambda () (oddp (fluxion.lattice:cell-value x))))))
+    (setf (fluxion.lattice:cell-value x) 3)
+    (multiple-value-list (fluxion.lattice:cell-snapshot odd))))
+;; => (T 0 0 1): same value and version, checked in epoch 1
+#+end_src
+
+- =graph-epoch= reads the selected graph or an explicit graph.
+- =cell-version= starts at zero and counts actual replacements, not
+  notifications. Two changes back to the original value advance it twice
+  even when the observer sees no net change.
+- =cell-changed-at= records the graph epoch of the last replacement.
+  =cell-verified-at= also advances on equal computed results and when the
+  scheduler checks a descendant without rerunning its thunk. Initial
+  stamps use the construction epoch. Unaffected cells retain their stamps.
+- =cell-snapshot= reads value, version, changed epoch and verified epoch
+  together under the graph lock. The value is a reference, not a copy.
+  Only the value read participates in dependency tracking. Metadata
+  inspection does not create subscriptions or force a pending batch.
+
+These stamps describe in-memory work, not a commit record. A failed
+thunk is not stamped as verified. Writes already accepted are not rolled
+back. A manual recomputation that changes the value outside a transaction
+starts a new epoch. Never compare epochs between graphs or use them as
+Kairos revisions, SSE cursors or proof that a transaction completed.
 
 * The diamond problem
 
@@ -250,6 +289,24 @@ An extended run checked seeds 1,001 through 10,000 with 20 updates each.
 All 192,000 updates matched the independent evaluator. This is sampled
 evidence for acyclic graphs, not a proof for arbitrary constraint networks.
 
+** Epoch bookkeeping comparison
+
+Same discovery-order harness on SBCL 2.6.11, one run at =b173540= and
+one with version stamps. Times in microseconds per update:
+
+| Shape | Before median | After median | Before p95 | After p95 |
+|-------+---------------+--------------+------------+-----------|
+| Chain | 23 | 22 | 24 | 24 |
+| Fan-out | 28 | 30 | 29 | 32 |
+| Diamonds | 74 | 78 | 76 | 85 |
+| Pruned | 12 | 12 | 14 | 13 |
+
+Evaluation and notification counts were identical. These are individual
+runs, not evidence of a statistically significant speedup or regression.
+The reference suite now also checks the change count for every derived
+cell after each of its 12,000 updates. Scheduling remains eager: version
+stamps do not yet implement a demand-driven pull scheduler.
+
 ** Session graph benchmark
 
 Load =fluxion= and then [[file:tools/benchmark-session-graphs.lisp][tools/benchmark-session-graphs.lisp]]. Each worker
@@ -276,8 +333,8 @@ work or long-lived client load. They do not predict HTTP throughput.
 
 ** Proposed evolution, not baseline guarantees
 
-- Distinguish verified epoch from value version. A check need not imply
-  a change. Logical time orders reactive work; it is not durable history.
+- Compare demand-driven validation against eager settlement. Never skip
+  a later feedback round merely because it shares an epoch.
 - Keep repeated application events independent of cell equality when
   adding durable delivery.
 - When multiple constraints can write the same source, define a conflict

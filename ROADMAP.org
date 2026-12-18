@@ -59,15 +59,16 @@ without libev; core, client and web load without either listener.
 [[file:BENCHMARKS.md][2,048-stream trial]] with stock Woo. Investigate the slow reconnect wave
 before treating these local results as deployment targets.
 
-** TODO Collaborate on upstream owner-loop dispatch
-Local prototype for [[https://github.com/fukamachi/woo/issues/134][Woo #134]]. Review with upstream before adopting an API;
-keep stock Woo support. Output-drain notification is a separate concern.
+** DONE Submit owner-loop dispatch to Woo
+[[https://github.com/fukamachi/woo/pull/140][Woo PR #140]] addresses [[https://github.com/fukamachi/woo/issues/134][Woo #134]]. Keep stock Woo support while the API is
+under review. Output-drain notification is a separate concern.
 
 * P2 - Incremental computation and observability
 
-** TODO Logical epochs and versioned incremental computation
-Separate last verification from last value change. Compare with the current
-reference graphs and the discovery-order benchmark.
+** DONE Logical epochs and versioned incremental computation
+[[file:LATTICE.org::*Logical epochs and cell versions][Graph epochs and per-cell versions]] separate verification from value
+changes. Checked against reference graphs and the discovery-order
+benchmark. Demand-driven pull remains a separate experiment.
 
 ** TODO Reactive database queries and projection invalidation
 Invalidate affected projections after commit, not on rollback. Define how

@@ -20,6 +20,7 @@
 
 (defstruct (graph (:constructor make-graph ()))
   "An independent reactive domain with its own transaction lock."
+  (clock 0 :type (integer 0 *))
   (lock (bordeaux-threads:make-recursive-lock "fluxion-graph") :read-only t))
 
 (defvar *current-graph* (make-graph))
@@ -78,6 +79,10 @@
 (defmacro with-cell-lock (&body body)
   "Execute BODY while holding the selected graph's lock."
   `(with-graph-lock (*current-graph*) ,@body))
+
+(defun graph-epoch (&optional (graph (current-graph)))
+  "Read GRAPH's logical update clock. Epochs are local to a graph, not durable revisions."
+  (with-graph-lock (graph) (graph-clock graph)))
 
 (defgeneric graph-of (node)
   (:documentation "Return the owning graph of a cell, propagator or effect."))
@@ -158,6 +163,7 @@ Bound to a transaction struct by WITH-TRANSACTION.")
 Bind to NIL for the legacy immediate, possibly glitching propagation order.")
 
 (defstruct tx
+  epoch
   (queue nil)
   (pending (make-hash-table :test 'eq))
   (propagators nil)
@@ -167,6 +173,14 @@ Bind to NIL for the legacy immediate, possibly glitching propagation order.")
   (effect-changes nil)
   (patches nil)
   (flushing-p nil))
+
+(defun change-epoch ()
+  ;; Called under the owning graph's lock. Delay allocation until an
+  ;; accepted change so empty batches and equal writes cost no epoch.
+  (if *transaction*
+      (or (tx-epoch *transaction*)
+          (setf (tx-epoch *transaction*) (incf (graph-clock *held-graph*))))
+      (incf (graph-clock *held-graph*))))
 
 (defmacro with-transaction (&body body)
   "Batch writes in BODY. Settle computed dependencies and propagators
@@ -203,6 +217,9 @@ select the owner with WITH-GRAPH before starting the transaction."
   ((value    :initarg :value
              :initform nil
              :documentation "The current value held by this cell.")
+   (version :initform 0 :type (integer 0 *))
+   (changed-at :type (integer 0 *))
+   (verified-at :type (integer 0 *))
    (name     :initarg :name
              :accessor cell-name
              :initform nil
@@ -221,6 +238,23 @@ select the owner with WITH-GRAPH before starting the transaction."
              :type fixnum
              :documentation "Topological height. 0 for base cells, max(dep)+1 for derived."))
   (:documentation "A reactive value container that notifies watchers on change."))
+
+(defmethod initialize-instance :after ((cell cell) &key)
+  (let ((epoch (graph-epoch (graph-of cell))))
+    (setf (slot-value cell 'changed-at) epoch
+          (slot-value cell 'verified-at) epoch)))
+
+(defun cell-version (cell)
+  "Count accepted value changes since construction, including changes within one epoch."
+  (with-graph-lock ((graph-of cell)) (slot-value cell 'version)))
+
+(defun cell-changed-at (cell)
+  "Graph epoch when CELL last changed value, or its construction epoch."
+  (with-graph-lock ((graph-of cell)) (slot-value cell 'changed-at)))
+
+(defun cell-verified-at (cell)
+  "Graph epoch when CELL was last initialized, changed, evaluated or checked by settlement."
+  (with-graph-lock ((graph-of cell)) (slot-value cell 'verified-at)))
 
 (defun make-cell (value &key name (test #'equal))
   "Create a new cell with initial VALUE."
@@ -251,6 +285,20 @@ Thread-safe: acquires the cell graph lock."
       (pushnew cell (car *tracking-reads*)))
     (slot-value cell 'value)))
 
+(defun cell-snapshot (cell)
+  "Read value, version, changed epoch and verified epoch together as four values.
+Tracks the value as a dependency like CELL-VALUE. The value is not copied."
+  (with-graph-lock ((graph-of cell))
+    (values (cell-value cell) (slot-value cell 'version)
+            (slot-value cell 'changed-at) (slot-value cell 'verified-at))))
+
+(declaim (inline store-change))
+(defun store-change (cell value epoch)
+  (incf (slot-value cell 'version))
+  (setf (slot-value cell 'changed-at) epoch
+        (slot-value cell 'verified-at) epoch
+        (slot-value cell 'value) value))
+
 (defun (setf cell-value) (new-value cell)
   "Set CELL to NEW-VALUE. Notifies watchers if the value changed.
 Inside a transaction, downstream notifications are deferred.
@@ -258,11 +306,13 @@ Thread-safe: acquires the cell graph lock."
   (with-graph-lock ((graph-of cell))
     (let ((old-value (slot-value cell 'value)))
       (unless (funcall (cell-test cell) old-value new-value)
-        (setf (slot-value cell 'value) new-value)
-        (when (cell-watchers cell)
-          (if (and *implicit-transactions* (not *transaction*))
-              (with-transaction (notify-watchers cell new-value old-value))
-              (notify-watchers cell new-value old-value))))))
+        (flet ((write-value ()
+                 (store-change cell new-value (change-epoch))
+                 (when (cell-watchers cell)
+                   (notify-watchers cell new-value old-value))))
+          (if (and *implicit-transactions* (not *transaction*) (cell-watchers cell))
+              (with-transaction (write-value))
+              (write-value))))))
   new-value)
 
 ;;; -------------------------------------------------------
@@ -474,18 +524,19 @@ this cell are notified if the computed value changes."))
   "Create a computed cell. THUNK is a zero-argument function that reads
 other cells to produce a value. Dependencies are tracked automatically.
 All dependencies must belong to the current graph."
-  (let ((c (make-instance 'computed-cell :thunk thunk :name name :test test)))
-    (recompute c)
-    c))
+  (with-cell-lock
+    (let ((c (make-instance 'computed-cell :thunk thunk :name name :test test)))
+      (recompute-locked c :initial)
+      c)))
 
 (defun recompute (computed)
   "Recalculate COMPUTED's value by running its thunk.
 Discovers dependencies via *tracking-reads* and rewires watchers.
 Updates height to max(dep heights) + 1 for graph inspection."
   (with-graph-lock ((graph-of computed))
-    (recompute-locked computed)))
+    (recompute-locked computed :manual)))
 
-(defun recompute-locked (computed)
+(defun recompute-locked (computed &optional mode)
   (let* ((*tracking-reads* (list nil))
          (new-value (funcall (computed-thunk computed)))
          (new-deps (car *tracking-reads*))
@@ -498,7 +549,8 @@ Updates height to max(dep heights) + 1 for graph inspection."
       (unless update-fn
         (setf update-fn (lambda (nv ov)
                           (declare (ignore nv ov))
-                          (recompute computed)))
+                          ;; Immediate propagation already holds the source lock.
+                          (recompute-locked computed)))
         (setf (computed-update-fn computed) update-fn))
       ;; Remove old watchers
       (dolist (dep old-deps)
@@ -514,11 +566,15 @@ Updates height to max(dep heights) + 1 for graph inspection."
         (unless (member dep old-deps)
           (watch dep update-fn :target computed)))
       (setf (computed-dependencies computed) new-deps))
-    ;; Update the value and notify watchers if changed
     (let ((old-value (slot-value computed 'value)))
-      (unless (funcall (cell-test computed) old-value new-value)
-        (setf (slot-value computed 'value) new-value)
-        (notify-watchers computed new-value old-value)))
+      (cond ((eq mode :initial)
+             (setf (slot-value computed 'value) new-value))
+            ((funcall (cell-test computed) old-value new-value)
+             (setf (slot-value computed 'verified-at) (graph-clock *held-graph*)))
+            (t
+             (store-change computed new-value
+                           (if (eq mode :manual) (change-epoch) (graph-clock *held-graph*)))
+             (notify-watchers computed new-value old-value))))
     new-value))
 
 ;;; -------------------------------------------------------
@@ -691,7 +747,8 @@ Wraps output writes in a transaction to prevent glitches."
              ;; A dependency may have changed height without changing value.
              (setf (cell-height cell)
                    (1+ (reduce #'max (computed-dependencies cell)
-                               :key #'cell-height :initial-value 0)))))
+                               :key #'cell-height :initial-value 0))
+                   (slot-value cell 'verified-at) (graph-clock *held-graph*))))
       (remhash cell pending))))
 
 (defun tx-deliver (tx)

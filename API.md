@@ -134,6 +134,9 @@ A reactive value container that notifies watchers on change.
 Slots:
 
 - **`value`** - The current value held by this cell.
+- **`version`**
+- **`changed-at`**
+- **`verified-at`**
 - **`name`** - Optional name for debugging.
 - **`watchers`** - List of functions called with (new-value old-value) on change.
 - **`equalfn`** - Comparison function to detect value changes.
@@ -181,6 +184,7 @@ An independent reactive domain with its own transaction lock.
 
 Slots:
 
+- **`clock`**
 - **`lock`**
 
 ### Class: `graph-mismatch`
@@ -262,9 +266,18 @@ select the owner with WITH-GRAPH before starting the transaction.
 
 ### Functions
 
+**`cell-changed-at (cell)`** - Graph epoch when CELL last changed value, or its construction epoch.
+
+**`cell-snapshot (cell)`** - Read value, version, changed epoch and verified epoch together as four values.
+Tracks the value as a dependency like CELL-VALUE. The value is not copied.
+
 **`cell-value (cell)`** - Read the current value of CELL.
 When called inside a computed cell's thunk, records the read for dependency tracking.
 Thread-safe: acquires the cell graph lock.
+
+**`cell-verified-at (cell)`** - Graph epoch when CELL was last initialized, changed, evaluated or checked by settlement.
+
+**`cell-version (cell)`** - Count accepted value changes since construction, including changes within one epoch.
 
 **`collect-event (event)`** - Append EVENT to *pending-events* if we are inside an action dispatch.
 
@@ -289,6 +302,8 @@ Returns them in the order they were collected.
 **`fire-propagator (propagator)`** - Run the propagator: read inputs, apply function, write outputs.
 Returns immediately if this propagator is already firing (re-entrance guard).
 Wraps output writes in a transaction to prevent glitches.
+
+**`graph-epoch (&optional (graph (current-graph)))`** - Read GRAPH's logical update clock. Epochs are local to a graph, not durable revisions.
 
 **`make-cell (value &key name (test #'equal))`** - Create a new cell with initial VALUE.
 
@@ -1257,8 +1272,12 @@ This package re-exports symbols from other Fluxion packages for convenience. All
 ### From `fluxion.cells`
 
 - `cell`
+- `cell-changed-at`
 - `cell-name`
+- `cell-snapshot`
 - `cell-value`
+- `cell-verified-at`
+- `cell-version`
 - `computed-cell`
 - `connect`
 - `current-graph`
@@ -1268,6 +1287,7 @@ This package re-exports symbols from other Fluxion packages for convenience. All
 - `effect`
 - `fire-propagator`
 - `graph`
+- `graph-epoch`
 - `graph-mismatch`
 - `graph-of`
 - `make-cell`
