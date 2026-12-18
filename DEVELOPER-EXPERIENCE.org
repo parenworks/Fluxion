@@ -91,8 +91,10 @@ The counter now exercises a real disconnect, two missed changes, a local
 draft and an action whose response is lost. The [[file:BENCHMARKS.md][socket benchmark]] measures
 reconnect waves, mixed traffic and resource recovery. It exposed a real
 deployment problem: long-lived streams compete with actions for worker
-slots. Make capacity limits visible before startup and reserve headroom
-for actions. Repeat with a real browser population before claiming a
+slots on Hunchentoot. Check =fluxion.server:app-capacity= before startup
+and =/health= under load. Reserve headroom for actions. On Woo, test a
+stalled reader and verify that peers still receive their patches.
+Repeat with a real browser population before claiming a
 time to visible recovery. The full collaborative board and conflict
 resolution remain separate release exercises.
 Generate a project only after the hand-written path is worth repeating.

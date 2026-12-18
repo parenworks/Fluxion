@@ -378,7 +378,8 @@ their streaming behaviour checked before use.
 ```
 
 - libev event loop (async I/O)
-- Fluxion runs one writer thread per open SSE stream to keep the loop free
+- A shared pool prepares SSE batches. Idle streams cost no dedicated threads.
+- Writes stay on the socket's owner loop; a stalled write pauses that stream, not the pool.
 - Requires `libev-dev` system package
 - The default for both development and production
 
@@ -425,10 +426,25 @@ calls. The `:server` argument overrides the app setting at startup:
 
 ### Choosing a Backend
 
-Use Woo for event-driven HTTP or Hunchentoot for its request-thread model
-and interactive debugger. Both consume a thread for each live SSE stream.
-Measure latency, memory and action throughput with the expected number of
-open streams; a short HTTP-only benchmark does not measure that workload.
+Use Woo for many persistent connections or Hunchentoot for its request-thread
+model and interactive debugger. For example, to bound live streams on Woo
+and run four request loops alongside two shared SSE formatting workers:
+
+```lisp
+(fx:make-fluxion-app :server :woo :reactive-scope :session
+                     :max-streams 256 :woo-http-workers 4 :woo-stream-workers 2)
+```
+
+`:max-streams` limits **streams**, not logins or stored sessions. Leave
+`:woo-http-workers` unset for the backend default. Before enabling parallel
+request loops, check that shared mutable application state and database
+connections can handle simultaneous requests, including two from one session.
+Graph isolation is not a request mutex. Keep renders and recovery predicates
+short: they share the formatting pool, as does stream persistence.
+
+Measure with live clients and a proxy. See [connection capacity](DEPLOYMENT.md#connection-capacity)
+for Hunchentoot worker headroom and [the benchmark](BENCHMARKS.md) for
+overload and slow-reader probes.
 
 ---
 

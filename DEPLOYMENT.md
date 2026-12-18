@@ -14,7 +14,9 @@ Browser <---> Reverse Proxy (nginx/Caddy) <---> Fluxion (Woo on port 5000)
 
 The reverse proxy handles TLS, serves cached static files, and forwards requests to Woo (or Hunchentoot). The critical thing is that SSE connections on `/sse` must be passed through without buffering.
 
-On Woo, Fluxion gives each SSE connection its own writer thread so the event loop can serve other requests. On Hunchentoot, the writer stays on the request thread until the stream ends. Budget for one thread per open stream on either backend, with additional capacity for HTTP actions.
+Woo uses a fixed pool to prepare SSE updates, and each socket stays on its
+own event loop. Hunchentoot holds a request thread for each stream until
+it ends. Budget additional capacity for ordinary HTTP actions.
 
 On Woo the worker formats events and hands each chunk back to the socket's
 libev loop with `ev_async_send`. Only the loop calls the Clack writer.
@@ -29,6 +31,47 @@ HTTP/1.1 keep-alive. Other acceptors in the Lisp image are unaffected.
 Check small actions on **reused** connections when changing handlers or
 upgrading Clack. See the [loopback baseline](BENCHMARKS.md); repeat behind
 your proxy before choosing a backend or sizing the service.
+
+## Connection Capacity
+
+Set limits per app at construction. This Hunchentoot example allows 64
+streams with 32 request threads left for actions, health checks, keep-alive
+connections and overlapping reconnects. These numbers illustrate the
+relationships, not a production recommendation.
+
+```lisp
+(fx:make-fluxion-app :server :hunchentoot
+                     :max-streams 64 :max-thread-count 96
+                     :max-accept-count 128 :listen-backlog 256)
+```
+
+- `:max-streams` defaults to `nil` (no Fluxion limit); zero disables live
+  streams. Excess streams receive HTTP 503 with `Retry-After: 1`. The browser
+  runtime uses its own reconnect backoff. A session replacing its own
+  stream can reconnect at capacity. Allow room for old sockets to drain.
+- Hunchentoot needs both worker settings or neither. `:max-accept-count`
+  must exceed `:max-thread-count`; the stream limit must be below the
+  worker count. Defaults on the tested version are 120 accepted and 100
+  processing. Admission runs **after** the backend accepts a request.
+  It cannot guarantee availability if ordinary clients occupy all workers.
+- `:listen-backlog` requests a positive TCP listen queue length (Woo accepts
+  at most 128). The kernel can cap it. With an explicit Hunchentoot backlog
+  Fluxion builds the Clack acceptor directly and starts it synchronously.
+  Retest the adapter on Clack upgrades. Omit this setting for backend defaults.
+- Woo shares `:woo-stream-workers` (default 2) across the app. This is
+  independent of `:woo-http-workers`, which opts into multiple Woo request
+  loops. Do not enable concurrent request execution without checking
+  application thread safety. A stream still needs a socket, watchers,
+  buffers and a bounded queue; check both server and proxy FD limits.
+
+Woo allows one batch per stream in preparation or awaiting write completion.
+While a socket is backlogged, updates stay in its 1,024-event queue.
+Recovery-aware clients get a fresh snapshot of opted-in roots after
+overflow, not replay. A batch still undrained after 15 seconds is disconnected
+at the next timer check (normally within five more seconds). The shared
+dispatcher holds at most 4,096 pending jobs; saturation ends the affected
+stream rather than blocking the publisher. Neither limit is a byte quota:
+cap application payload sizes separately. Never use SSE as durable storage.
 
 ## Building for Production
 
@@ -346,14 +389,34 @@ curl http://localhost:5000/health
 ```json
 {
   "status": "ok",
-  "uptimeSeconds": 3661,
-  "uptimeHuman": "0d 1h 1m 1s",
+  "uptime_seconds": 3661,
+  "uptime_human": "0d 1h 1m 1s",
   "sessions": 42,
-  "sseConnections": 38,
+  "sse_connections": 38,
+  "sse_admitted": 38,
+  "sse_limit": 64,
+  "sse_available": 26,
+  "sse_peak": 41,
+  "sse_rejected": 2,
+  "sse_overflows": 0,
+  "woo_stream_workers": 2,
+  "sse_write_stalls": 1,
+  "sse_write_timeouts": 0,
+  "sse_dispatch_full": 0,
   "server": "woo",
   "port": 5000
 }
 ```
+
+`fluxion.server:app-capacity` returns the same capacity fields in Lisp.
+Optional limits are absent when unset. `sse_connections` counts published
+session queues; `sse_admitted` includes reservations during setup. Counters
+and peak values last for the app object's lifetime. A full stream budget
+does not make the liveness check fail. Alert on low `sse_available` and
+increases in `sse_rejected` or `sse_overflows` (overflowed batches, not
+individual dropped events). Woo reports partial writes, stalled writes
+closed by timeout and dispatch queue saturation separately. Protect this
+endpoint at the proxy if operational data should not be public.
 
 Use this for:
 

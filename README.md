@@ -308,6 +308,9 @@ Each browser gets its own session with its own component instances. Register a f
 Options on `make-fluxion-app`:
 
 - **`:server :woo`** - Clack backend (default). Woo uses libev for async I/O. Use `:hunchentoot` for development if you prefer its debug mode. See [GUIDE.md](GUIDE.md).
+- **`:max-streams`** - optional per-app limit on live SSE queues. Reconnecting the same session replaces its queue without taking another slot.
+- **`:woo-stream-workers 2`** - shared SSE formatting workers, independent of the number of Woo streams. Use `:woo-http-workers` to opt into multiple request loops.
+- **`:listen-backlog`** - requested TCP backlog. Hunchentoot also accepts paired `:max-thread-count` and `:max-accept-count` settings. See [capacity planning](DEPLOYMENT.md#connection-capacity).
 - **`:session-ttl 3600`** - seconds before idle sessions expire (default 1 hour).
 - **`:reactive-scope :session`** - give each session an independent graph. The default `:shared` uses the graph selected when creating the app.
 - **`:reaper-interval 60`** - how often the background reaper checks for expired sessions.
@@ -321,7 +324,7 @@ and `:debug` arguments go to Clack and default to `"127.0.0.1"` and `t`.
 
 Every app exposes `GET /health` automatically (no session required) returning JSON with uptime, session count, SSE connection count, and server backend. See [DEPLOYMENT.md](DEPLOYMENT.md) for production setup.
 
-The reaper runs in a background thread and uses a stop flag for graceful shutdown (no `destroy-thread`). When a session is reaped, its SSE event queue is closed so the streaming thread unblocks and terminates cleanly. The reaper catches and logs errors instead of crashing, so a single corrupt session won't take down the cleanup loop.
+The reaper runs in a background thread and uses a stop flag for graceful shutdown. Reaping a session closes its SSE queue, releases its slot and wakes its transport. The reaper catches and logs errors so a single corrupt session won't take down the cleanup loop.
 
 ## Middleware
 

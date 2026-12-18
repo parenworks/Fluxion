@@ -28,9 +28,26 @@ This is state reconciliation, not durable replay.
 ** DONE Concurrent user and sustained-load benchmarking
 [[file:BENCHMARKS.md][Method and results]]: matched HTTP and SSE sweeps, two-minute mixed runs,
 reconnect waves and a 256-client capacity probe. See the default 503
-result before sizing Hunchentoot. Longer proxy and database tests remain.
-Follow up on configurable admission limits, idle disconnect detection
-and alternatives to one server thread per stream.
+result before sizing Hunchentoot.
+
+* P1.5 - Transport scalability and deployment reliability
+
+** DONE Per-app connection limits and SSE admission
+Set worker and accept limits, listen backlog and stream headroom.
+[[file:DEPLOYMENT.md][Deployment guide]] covers health counters and overload behavior.
+
+** DONE Shared Woo formatters and bounded delivery
+One in-flight batch per stream, owner-loop socket writes, partial-write
+backpressure, overflow reconciliation and stalled-reader disconnects.
+
+** DONE Reduce serialization copies and measure parallel Woo loops
+Parallel HTTP is opt-in. Default and four-loop measurements show a
+trade-off between action throughput and broadcast delivery.
+
+** DONE Sustained load, proxy and capacity trials
+[[file:BENCHMARKS.md][Transport results]] include 1,024 Woo streams over five minutes, a
+256-client Hunchentoot probe and Caddy HTTPS checks on both backends.
+Repeat with a real application on separate machines before setting SLOs.
 
 * P2 - Incremental computation and observability
 

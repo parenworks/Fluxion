@@ -6,7 +6,122 @@ reactive computation without sockets. This suite measures HTTP responses and
 SSE frames read and validated by a separate process. [Chromium checks](tools/browser.cjs)
 cover DOM behavior, not throughput.
 
-## Local baseline, 2026-12-18
+## Transport scalability
+
+The original [P1.4 measurements](tools/http-baseline.jsonl) below predate
+shared Woo formatters. The [transport windows](tools/transport-baseline.jsonl)
+include `pool-before` (before the encoding change), `pool-single`,
+`pool-multi`, `scale-256` (Hunchentoot admission), slow-reader, endurance
+and proxy runs. Older records without `transport` used direct loopback.
+Use the new transport settings rather than the historical Hunchentoot
+overrides. All figures are individual local trials
+with the same host and dependency versions as P1.4, not production limits.
+
+### Reproduce the transport probes
+
+Use the [same prerequisites](#reproduce) as the baseline. These options
+apply to the isolated fixture, not the machine's server settings.
+
+```bash
+# Compare default and parallel request loops, two SSE workers in both cases.
+SERVERS=woo SCOPES=session LEVELS=64,256 WINDOW=4 FX_MAX_STREAMS=256 tools/benchmark-http
+SERVERS=woo SCOPES=session LEVELS=64,256 WINDOW=4 FX_MAX_STREAMS=256 FX_HTTP_WORKERS=4 tools/benchmark-http
+
+# No global Hunchentoot overrides. Leave headroom for simultaneous replacements.
+SERVERS=hunchentoot SCOPES=session LEVELS=256 WINDOW=4 SOAK=20 \
+  FX_MAX_STREAMS=256 FX_BACKLOG=512 FX_THREADS=576 FX_ACCEPTS=640 tools/benchmark-http
+
+# Deliberately stall a reader, resume, then let a second stall time out.
+SERVERS=woo SCOPES=session LEVELS=4 WINDOW=1 WAVES=1 FX_MAX_STREAMS=4 \
+  FX_STREAM_WORKERS=1 FX_SLOW_READER=1 tools/benchmark-http
+
+# Five-minute mixed traffic: eight active action clients, 1,024 live streams.
+SERVERS=woo SCOPES=session LEVELS=1024 WINDOW=3 WAVES=3 SOAK=300 \
+  FX_MAX_STREAMS=1024 FX_HTTP_WORKERS=4 tools/benchmark-http
+
+# Optional Caddy + OpenSSL: verified TLS to a private loopback reverse proxy.
+FX_CADDY=/path/to/caddy SCOPES=session LEVELS=16 WINDOW=2 WAVES=3 \
+  FX_MAX_STREAMS=16 SOAK=20 tools/benchmark-http
+```
+
+When the level equals `FX_MAX_STREAMS`, the driver adds one more session
+after timed phases. It must see a deliberate 503 and `Retry-After` for the
+extra stream, then make verified actions and read health while full. This
+expected refusal is distinct from an unexpected 503 in a measured phase.
+Counters are checked after reconnect and drain. `streamWorkers` counts
+shared formatters, `writers` counts legacy per-stream threads (now zero).
+
+### Woo results
+
+Session graphs, four-second windows. The parallel configuration uses four
+HTTP loops in addition to the acceptor. Both configurations use two shared
+formatting workers. CPU costs, latency distributions and counts are in the
+recorded windows.
+
+| HTTP loops | Clients | GET/s | Actions/s | Action p99 ms | Deliveries/s | Delivery p99 ms | Server threads with streams |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Default | 64 | 108,664 | 37,241 | 4.276 | 112,247 | 1.107 | 9 |
+| Four | 64 | 161,728 | 81,059 | 2.681 | 95,174 | 1.162 | 13 |
+| Default | 256 | 96,099 | 34,136 | 11.444 | 120,427 | 3.889 | 9 |
+| Four | 256 | 155,451 | 82,500 | 10.068 | 90,876 | 4.391 | 13 |
+
+At 256 clients the default Woo path previously needed 263 threads. The
+pool removes that linear cost. Four request loops increased action
+throughput but consumed more CPU and delivered fewer broadcast recipients
+per second. The HTTP driver was itself close to four CPUs for some GET
+windows. Parallel HTTP is opt-in; benchmark the actual request mix.
+
+At 64 clients on default Woo, writing events into one output stream and
+avoiding JSON line copies reduced measured allocation per delivery from
+8,509 to 6,285 bytes in the pooled fixture. Allocation per action changed
+from 21,171 to 20,671 bytes. These are process-wide deltas divided by
+verified counts, not isolated encoder measurements.
+
+### Five minutes at 1,024 streams
+
+With four Woo HTTP loops, two formatters and eight active action clients,
+all 30 mixed windows held 1,024 streams, 13 total server threads and 1,062
+file descriptors. The driver verified 13,986,130 actions (46,576/s) and
+3,126,272 recipient deliveries (10,411/s) with no unexpected failures.
+Window p99 ranged from 0.459 to 0.531 ms for actions and 15.516 to
+23.462 ms for delivery. Sampled RSS ranged from 175.7 to 185.0 MiB.
+Action rate was lower in the last window than the first (44,743 vs
+49,528/s); this trial does not demonstrate indefinite stability.
+
+The three reconnect waves took 39.3, 48.2 and 46.1 ms. The initial join
+burst took 1.09 seconds. Stream 1,025 was refused as expected, and 4,555
+more actions completed during the admission check. Drain took 121 ms,
+returning to 30 FDs and zero admitted queues. All sessions were then
+reaped. This is neither 1,024 concurrent writers nor a capacity ceiling.
+
+### Admission and slow clients
+
+The per-app Hunchentoot configuration completed the 256-client probe
+without modifying backend defaults. Its three reconnect waves took 46.6,
+20.2 and 29.6 ms. It refused stream 257 and continued serving actions.
+Hunchentoot still holds one thread per connection and took about ten
+seconds to drain after the final disconnect.
+
+The Woo slow-reader probe uses one formatter and an 8 MiB patch, then
+queues 1,025 events behind the partial write. It requires delivery to
+peers, a complete first patch and an overflow snapshot instead of stale
+deltas when the reader resumes. It then stops reading again and requires
+the server to release the slot. Use direct loopback, not a proxy that may
+absorb the whole payload. A host with very large socket buffers may not
+produce a partial write. The queue bounds event counts, not payload bytes.
+
+### TLS and reverse proxy
+
+Both backends passed with Caddy 2.11.7 and 16 live clients. The driver
+verified the temporary loopback certificate, three recovery waves,
+overload behavior and resource cleanup. In 20 seconds of mixed traffic
+Woo completed 278,993 actions and 3,264 recipient deliveries; Hunchentoot
+completed 306,551 actions and 3,248 deliveries. No failed actions or
+missing updates were observed. This is a transport check, not a tuned
+proxy comparison: the proxy shares the host, uses HTTP/1.1 upstream with
+a 100 ms keep-alive timeout and is excluded from server CPU measurements.
+
+## Historical P1.4 baseline, 2026-12-18
 
 Linux 7.3.6, i7-13620H (16 logical CPUs), SBCL 2.6.11, Clack and Woo
 20261129 checkouts, Hunchentoot 1.3.1, usocket 0.9.0, Node 26.15.0.
@@ -106,10 +221,9 @@ SERVERS=hunchentoot SCOPES=session LEVELS=256 WINDOW=4 tools/benchmark-http \
   --eval '(defmethod hunchentoot::acceptor-listen-backlog :around ((a clack.handler.hunchentoot::clack-acceptor)) 512)'
 ```
 
-Prioritize explicit admission limits and headroom for actions, faster
-disconnect detection, and measuring alternatives to a writer per stream.
-Repeat on separate hosts with a reverse proxy, TLS, persistence, realistic
-pages, slow readers and longer runs before setting deployment targets.
+The scalability probes above address admission, idle Woo threads and
+slow readers. Repeat on separate hosts with persistence, realistic pages
+and longer runs before setting deployment targets.
 
 ## Reproduce
 
@@ -149,7 +263,7 @@ open stream on both backends, plus HTTP capacity. Start small.
 | `broadcast` | Issue a publication over stdin, update and render the board for every session, push over SSE. Each reader checks its own ID, exact next board value and advancing cursor. Wait for all readers before publishing again. |
 | `reconnect` | Disconnect the entire cohort, change every board, reconnect together with prior cursors. Require gap snapshots with the new values and check a subsequent live broadcast. |
 | `sustained` | Up to eight concurrent action clients on the same sessions as the streams. Also target ten broadcasts/s, never overlapping waves. Record windows of up to ten seconds without forcing GC between windows. |
-| `drained` | Close all clients, poll every 100 ms for zero streams and Woo writers and a return to baseline thread/FD counts. Backdate fixture sessions, run the reaper, require zero sessions, then full GC. |
+| `drained` | Close all clients, poll every 100 ms for zero streams and a return to baseline thread/FD counts. Shared workers live until app stop. Backdate fixture sessions, run the reaper, require zero sessions, then full GC. |
 
 HTTP clients reuse a socket with one outstanding request per session.
 Warm each HTTP phase for 500 ms and fan-out for one verified wave.

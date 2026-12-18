@@ -195,12 +195,22 @@ execution, rendering or unmount callbacks. Publish after mounting; detach
 before cleanup. When broadcasting, copy session references under the lock,
 then render outside it. A stale reference does not guarantee a live stream.
 
-Woo workers format SSE chunks and wait for acknowledgement from the
-socket's event loop. A per-stream libev async watcher hands the Clack
-writer one chunk at a time. Socket close stops the watcher, closes the
-queue and wakes the worker. An acknowledgement means the writer accepted
-the chunk, not that the browser applied it. Hunchentoot writes inline on
-the request thread. See [[file:src/woo-stream.lisp][Woo integration]] and [[file:tools/browser.cjs][browser checks]].
+The app's stream budget counts admitted queues, not sockets or threads.
+Queue replacement transfers the slot while holding the session stream
+lock; retiring an old writer cannot debit the replacement. The lock order
+is session stream, queue, then budget or dispatcher. No rendering or
+socket writes occur under those locks.
+
+Woo uses a bounded per-app FIFO of formatting jobs. At most one job or
+write is outstanding per stream. An idle stream holds an async watcher
+and a keepalive timer, not a sleeping writer thread. A worker prepares
+one batch and signals =ev_async_send= under the queue lock. Only the
+socket owner writes, registers a flush callback, or frees the watchers.
+After a partial write, wait for Woo to drain before scheduling the next
+batch. A completed write does not mean the browser applied it. Shutdown
+discards queued jobs; an already running application callback cannot be
+interrupted. Hunchentoot still writes inline on its request thread.
+See [[file:src/woo-stream.lisp][Woo integration]], [[file:DEPLOYMENT.md][capacity planning]] and [[file:tools/browser.cjs][browser checks]].
 
 ** Stream recovery
 

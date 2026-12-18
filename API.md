@@ -394,6 +394,13 @@ Slots:
 - **`sessions`** - Session store, keyed by session-id string.
 - **`session-lock`**
 - **`session-generation`**
+- **`stream-budget`**
+- **`stream-pool`**
+- **`woo-http-workers`**
+- **`woo-stream-workers`**
+- **`listen-backlog`**
+- **`max-thread-count`**
+- **`max-accept-count`**
 - **`graph`**
 - **`reactive-scope`**
 - **`session-ttl`** - Session time-to-live in seconds. Default 1 hour.
@@ -601,6 +608,9 @@ PATTERN is a URL path like "/users/:id".
 HANDLER is (app session env &key params) -> response.
 GUARD is an optional (session) -> response-or-nil.
 
+**`app-capacity (app)`** - Return an alist of configured transport limits and live SSE admission counters.
+Missing limits use backend defaults. Counts are per app, not per process.
+
 **`app-session-count (app)`** - Return the current number of active sessions.
 
 **`app-sse-connection-count (app)`** - Return the number of sessions with active (not closed) event queues.
@@ -614,14 +624,13 @@ Regenerates the CSRF token to prevent session fixation.
 
 **`authenticated-p (session)`** - Return T if SESSION has an authenticated user.
 
-**`close-event-queue (queue)`** - Mark QUEUE as closed and wake any waiting reader.
+**`close-event-queue (queue)`** - Close QUEUE, release its admission slot once and wake any waiting reader.
 
 **`dispatch-route (router app session env)`** - Find and dispatch the first matching route. Returns a Clack response.
 If no route matches, calls the not-found-handler or returns 404.
 
-**`ensure-event-queue (session)`** - Return the session's event queue, creating it if needed.
-Closes any existing queue first so that the previous SSE loop
-terminates cleanly and does not steal events from the new connection.
+**`ensure-event-queue (session)`** - Return a fresh manual event queue, closing the previous one.
+Only HTTP streams reserve application capacity.
 
 **`format-log-timestamp ()`** - Return a timestamp string for log output.
 
@@ -643,16 +652,25 @@ ALLOWED-METHODS: list of HTTP method strings.
 ALLOWED-HEADERS: list of header name strings.
 MAX-AGE: preflight cache duration in seconds (default 86400).
 
-**`make-fluxion-app (&key (port 5000) static-dir (session-ttl 3600) (reactive-scope shared) (parameter-keys
-                                                                        keyword) (session-store
-                                                                                  (make-instance
-                                                                                   'memory-session-store)) (session-persistence
-                                                                                                            manual) (reaper-interval
-                                                                                                                     60) (server
-                                                                                                                          woo) (request-log
-                                                                                                                                t))`** - Create a new Fluxion application instance.
+**`make-fluxion-app (&key (port 5000) static-dir (session-ttl 3600) max-streams listen-backlog max-thread-count max-accept-count woo-http-workers (woo-stream-workers
+                                                                                                                              2) (reactive-scope
+                                                                                                                                  shared) (parameter-keys
+                                                                                                                                           keyword) (session-store
+                                                                                                                                                     (make-instance
+                                                                                                                                                      'memory-session-store)) (session-persistence
+                                                                                                                                                                               manual) (reaper-interval
+                                                                                                                                                                                        60) (server
+                                                                                                                                                                                             woo) (request-log
+                                                                                                                                                                                                   t))`** - Create a new Fluxion application instance.
 SERVER is the Clack backend: :woo (default) or :hunchentoot.
 Woo uses libev for async I/O. Install libev-dev to use it.
+MAX-STREAMS caps admitted SSE queues per app (NIL unlimited, 0 disabled).
+WOO-HTTP-WORKERS opts into parallel Woo request loops (NIL: backend default).
+WOO-STREAM-WORKERS sets the number of shared SSE formatting workers (default 2).
+LISTEN-BACKLOG is the requested TCP listen backlog (Woo: 1 to 128).
+MAX-THREAD-COUNT and MAX-ACCEPT-COUNT are paired Hunchentoot limits.
+Keep MAX-STREAMS below the worker count and the accept count above it.
+Omitted transport limits preserve backend defaults.
 REQUEST-LOG: when non-nil (default T), logs every request.
 REACTIVE-SCOPE: :SHARED uses the application's creation graph (default).
 :SESSION selects a fresh graph per session, including restored sessions.
