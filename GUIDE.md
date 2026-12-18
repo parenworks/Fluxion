@@ -367,9 +367,24 @@ Use the router for multi-page applications:
 ## Server Backend
 
 Fluxion uses [Clack](https://github.com/fukamachi/clack). The two backends
-tested here are Woo and Hunchentoot. Fluxion loads both handlers, so keep
-libev available even when selecting Hunchentoot. Other Clack handlers need
-their streaming behaviour checked before use.
+tested here are Woo and Hunchentoot. Select at build time, for example:
+
+```lisp
+(defsystem "my-app"
+  :depends-on ("fluxion/hunchentoot" "fluxion/client"))
+```
+
+Replace `fluxion/hunchentoot` with `fluxion` for Woo. Declare both if
+the application needs to switch between them without access to ASDF
+sources. For compatibility, `start` will try to load a missing built-in
+adapter via ASDF; this requires installed dependencies. It never silently
+substitutes a different server. The constructor chooses Woo if both are
+loaded, and Hunchentoot if it is the only loaded adapter.
+
+For component libraries use `fluxion/core`. For a custom listener use
+`fluxion/web` and the [transport protocol](ARCHITECTURE.org). Neither
+loads a concrete server. Other Clack handlers need their streaming
+behaviour checked before use.
 
 ### Woo (Default)
 
@@ -394,7 +409,7 @@ their streaming behaviour checked before use.
 - An SSE stream occupies its request thread until the writer exits
 - Useful if you want Hunchentoot's interactive debugger during development
 
-**Install libev:**
+**Install libev (Woo only):**
 
 ```bash
 # Debian/Ubuntu
@@ -410,7 +425,7 @@ sudo pacman -S libev
 **Install Woo:**
 
 ```lisp
-(ql:quickload "clack-handler-woo")
+(ql:quickload "fluxion/woo")
 ```
 
 For an app and page handler you have already defined, choose one of these
@@ -1234,6 +1249,6 @@ Session garbage collection removes expired sessions from the database:
 
 **Computed cell not recomputing:** Dependencies are tracked by which cells are read during the compute function. If you read a cell conditionally, it won't be tracked on runs where the branch isn't taken. Keep compute functions deterministic in their reads.
 
-**Woo won't start:** Install libev: `sudo apt install libev-dev`. Then `(ql:quickload "clack-handler-woo")`.
+**Woo won't start:** Install libev: `sudo apt install libev-dev`. Then `(ql:quickload "fluxion/woo")`.
 
 **Slider/input values not updating on morph:** The DOM `value` property diverges from the HTML `value` attribute after user interaction. Fluxion's morph syncs both the attribute and the property on non-focused inputs. If you see stale values, ensure you are using the latest `fluxion.js` build.

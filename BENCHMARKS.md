@@ -94,6 +94,26 @@ more actions completed during the admission check. Drain took 121 ms,
 returning to 30 FDs and zero admitted queues. All sessions were then
 reaped. This is neither 1,024 concurrent writers nor a capacity ceiling.
 
+### Isolated Woo adapter at 2,048 streams
+
+After separating the adapters, a [40-second probe](tools/woo-2048.jsonl)
+used stock Woo, not the experimental upstream branch. Run with an FD limit
+high enough for the client and server processes:
+
+```bash
+SERVERS=woo SCOPES=session LEVELS=2048 WINDOW=3 WAVES=3 SOAK=40 \
+  FX_MAX_STREAMS=2048 FX_HTTP_WORKERS=4 tools/benchmark-http
+```
+
+All four mixed windows held 2,048 streams, 13 server threads and 2,086 FDs.
+Eight active action clients completed 2,000,836 verified actions (49,948/s);
+the cohort received 833,536 verified deliveries (20,808/s). Joining took
+2.14 s. Reconnect waves took 95, 91 and **1,084 ms**. Stream 2,049 got
+the expected 503 while 4,450 more actions completed. The server drained
+in 134 ms to 30 FDs, then reaped all sessions. No unexpected errors were
+observed. This short probe tests capacity, not long-term stability or
+the cause of the slow reconnect wave.
+
 ### Admission and slow clients
 
 The per-app Hunchentoot configuration completed the 256-client probe

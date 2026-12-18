@@ -117,7 +117,15 @@ saving an image with a sleep loop does not implement graceful shutdown.
 
 Note: On CCL with the Woo backend, avoid starting and stopping multiple servers in the same process (see README for details). For production deployment with a single server instance, Woo on CCL works fine. Alternatively, use `:server :hunchentoot`.
 
-The web system loads both Clack handlers. Make libev available even if the application selects Hunchentoot. On Debian and Ubuntu:
+Build with `fluxion` or `fluxion/woo` for Woo. A Hunchentoot-only image
+should depend on `fluxion/hunchentoot` instead, not on the umbrella or
+examples. It needs no libev. `fluxion/client`, `fluxion/auth`,
+`fluxion/api` and `fluxion/session-db` select neither listener. Applications
+that formerly relied on the umbrella to bundle Hunchentoot must now
+declare it explicitly before saving an image. Verify startup and `/health`
+without the source tree or compiler cache.
+
+For Woo on Debian and Ubuntu:
 
 ```bash
 # Debian/Ubuntu
@@ -440,7 +448,7 @@ Disable with `:request-log nil` if you handle logging elsewhere.
 
 ## Checklist
 
-- [ ] Make libev available for the bundled Woo handler
+- [ ] Include the selected adapter at build time; make libev available for Woo
 - [ ] Build the client runtime: `(fluxion.client:build-client)`
 - [ ] Set appropriate `:session-ttl` for your use case
 - [ ] Pass `:csrf-token` to `render-page` in all page handlers

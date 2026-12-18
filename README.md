@@ -78,6 +78,7 @@ Preload the systems you intend to test before entering the offline sandbox.
 
 ```bash
 tools/test-postgres                      # initdb, pg_ctl and createdb on PATH
+tools/test-transports                    # independent ASDF loads and listener checks
 tools/test-browser                       # Node, playwright-core and Chromium
 tools/benchmark-http                     # Node 22+; keep other load tests idle
 STRATA=/path/to/strata tools/test-postgres    # also run Strata database suites
@@ -113,6 +114,9 @@ fluxion/
     middleware.lisp        ; middleware chain (logger, rate limiter, CORS)
     router.lisp            ; URL router with path parameters and guards
     handler.lisp           ; Clack app builder, SSE streaming, action dispatch
+    transport.lisp         ; listener and stream protocol
+    woo-stream.lisp        ; optional Woo event-loop and worker integration
+    hunchentoot-transport.lisp ; optional Hunchentoot adapter
     csrf.lisp              ; CSRF token validation
     event-queue.lisp       ; thread-safe SSE event queue
     reaper.lisp            ; background session expiry
@@ -147,7 +151,11 @@ fluxion/
 
 | System | Description |
 | --- | --- |
-| `fluxion` | Core framework: components, Lattice, SSE, routing, middleware |
+| `fluxion` | Default application stack, including Woo but not Hunchentoot |
+| `fluxion/core` | Components, rendering, validation and the event protocol, without Clack |
+| `fluxion/web` | Core plus sessions, routing, middleware and Clack, without a listener |
+| `fluxion/woo` | Web plus Woo, libev and the shared SSE worker pool |
+| `fluxion/hunchentoot` | Web plus Hunchentoot, without Woo or libev |
 | `fluxion/client` | Parenscript browser runtime |
 | `fluxion/db` | Database abstraction layer and query DSL |
 | `fluxion/db-sqlite` | SQLite backend |
@@ -316,9 +324,11 @@ Options on `make-fluxion-app`:
 - **`:reaper-interval 60`** - how often the background reaper checks for expired sessions.
 - **`:request-log t`** - structured request logging to `*standard-output*`. Set to `nil` to disable.
 
-Both Clack handlers load with `fluxion`, including `clack-handler-hunchentoot`.
-For a saved Lisp image, test startup without the build cache: some Clack versions
-look up a different package name and can try to reload a handler at runtime.
+Choose `fluxion/hunchentoot` **instead of** `fluxion` in ASDF for a
+Hunchentoot-only application. `fluxion/client` no longer pulls in a listener.
+If both adapters are loaded, Woo is the default. If only Hunchentoot is loaded,
+it is the default. For a saved image, include every adapter you plan to use
+at build time. See [server selection](GUIDE.md#server-backend).
 On `start`, `:port` and `:server` override the app settings. The `:address`
 and `:debug` arguments go to Clack and default to `"127.0.0.1"` and `t`.
 

@@ -493,6 +493,8 @@ Middleware is applied in registration order (first = outermost).
 
 **`app-middleware (object)`**
 
+**`app-port (object)`**
+
 **`app-reaper-interval (app)`** - Seconds between session reaper runs.
 
 **`app-request-log (app)`** - When non-nil, every request is logged to *standard-output*.
@@ -510,6 +512,8 @@ Middleware is applied in registration order (first = outermost).
 **`app-started-at (app)`** - Universal time when the server was started.
 
 **`clear-middleware (app)`** - Remove all middleware from APP.
+
+**`close-transport (backend app handle)`** - Release a listener and its resources. HANDLE may be NIL after failed startup.
 
 **`component-not-found-id (condition)`** - The component-id string that could not be resolved.
 
@@ -532,6 +536,8 @@ Returns a list of SESSION instances.
 Returns a SESSION instance or NIL if not found.
 Components and event queues are not restored (they are runtime-only).
 
+**`open-transport (backend app handler address debug)`** - Start HANDLER and return a non-NIL listener handle for CLOSE-TRANSPORT.
+
 **`parse-request-body (env)`** - Parse the request body from a Clack ENV as a JSON alist.
 Returns NIL if no body or parse failure.
 Override or wrap with :around methods for custom content types.
@@ -551,6 +557,8 @@ T for a public recovery root, or a predicate of (component session) that
 authorizes sending its current render on stream open and overflow.
 
 **`remove-middleware (app name)`** - Remove middleware identified by NAME from APP.
+
+**`serve-stream (backend app env queue writer batch initial-p period)`** - Own QUEUE and WRITER until disconnect. Call BATCH with a sink and timeout in seconds.
 
 **`session-component (session id)`** - Find a component by ID within a SESSION.
 
@@ -585,6 +593,8 @@ after request dispatch, not on every in-memory mutation.
 
 **`store-setup (store)`** - One-time initialization for the store (create tables, etc.).
 Idempotent: safe to call multiple times.
+
+**`transport-worker-limit (backend)`** - Default finite request-thread limit, or NIL if unknown or inapplicable.
 
 ### Macros
 
@@ -660,9 +670,9 @@ MAX-AGE: preflight cache duration in seconds (default 86400).
                                                                                                                                                       'memory-session-store)) (session-persistence
                                                                                                                                                                                manual) (reaper-interval
                                                                                                                                                                                         60) (server
-                                                                                                                                                                                             woo) (request-log
-                                                                                                                                                                                                   t))`** - Create a new Fluxion application instance.
-SERVER is the Clack backend: :woo (default) or :hunchentoot.
+                                                                                                                                                                                             (default-transport)) (request-log
+                                                                                                                                                                                                                   t))`** - Create a new Fluxion application instance.
+SERVER defaults to :woo unless only the Hunchentoot adapter is loaded.
 Woo uses libev for async I/O. Install libev-dev to use it.
 MAX-STREAMS caps admitted SSE queues per app (NIL unlimited, 0 disabled).
 WOO-HTTP-WORKERS opts into parallel Woo request loops (NIL: backend default).

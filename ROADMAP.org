@@ -49,6 +49,20 @@ trade-off between action throughput and broadcast delivery.
 256-client Hunchentoot probe and Caddy HTTPS checks on both backends.
 Repeat with a real application on separate machines before setting SLOs.
 
+* P1.6 - Transport independence and Woo collaboration
+
+** DONE Independent systems and listener protocol
+[[file:ARCHITECTURE.org::*Transport protocol][Listener and stream contracts]]. Woo by default; standalone Hunchentoot
+without libev; core, client and web load without either listener.
+
+** DONE Probe beyond 1,024 connections
+[[file:BENCHMARKS.md][2,048-stream trial]] with stock Woo. Investigate the slow reconnect wave
+before treating these local results as deployment targets.
+
+** TODO Collaborate on upstream owner-loop dispatch
+Local prototype for [[https://github.com/fukamachi/woo/issues/134][Woo #134]]. Review with upstream before adopting an API;
+keep stock Woo support. Output-drain notification is a separate concern.
+
 * P2 - Incremental computation and observability
 
 ** TODO Logical epochs and versioned incremental computation

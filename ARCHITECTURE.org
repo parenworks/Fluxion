@@ -24,9 +24,11 @@ The arrow means "depends on". The core web application must start without
 opening a database or loading either database driver.
 
 #+begin_example
-  fluxion/client  -->  fluxion  -->  fluxion/lattice
-  fluxion/session-db --> fluxion + fluxion/db
-  fluxion/auth    -->  fluxion + fluxion/user --> fluxion/db
+  fluxion --> fluxion/woo ---------+
+  fluxion/hunchentoot -------------+--> fluxion/web --> fluxion/core --> fluxion/lattice
+  fluxion/client --> fluxion/core
+  fluxion/session-db --> fluxion/web + fluxion/db
+  fluxion/auth    -->  fluxion/web + fluxion/user --> fluxion/db
   fluxion/db-pg     --+
                        +--> fluxion/rdb --> fluxion/db
   fluxion/db-sqlite --+
@@ -56,7 +58,7 @@ the cell transaction macro. Always qualify both when a file uses both.
 =fluxion.cells= package (nickname =fluxion.lattice=); loading =fluxion=
 afterwards adds the component method for patch delivery without redefining
 the cell class. Use =watch= for non-web observers; =connect= to a web
-component requires the web system. No web server, database, browser build
+component requires =fluxion/core=. No web server, database, browser build
 or application configuration is required for standalone graphs.
 
 #+begin_src lisp
@@ -67,6 +69,40 @@ or application configuration is required for standalone graphs.
   (setf (fluxion.lattice:cell-value n) 3)
   (assert (= 9 (fluxion.lattice:cell-value square))))
 #+end_src
+
+** Transport protocol
+
+Specialize the =fluxion.server= generics on an =(eql :backend-name)=
+first argument. =fluxion/web= handles session admission, revision cursors,
+snapshots, queue overflow, periodic touches and response headers. A
+listener adapter must not reimplement these policies.
+
+- =open-transport (backend app handler address debug)= starts the wrapped
+  Clack handler on =(app-port app)= and returns a non-NIL handle. The
+  default delegates to =clack:clackup= using the backend key.
+- =close-transport (backend app handle)= releases the listener and owned
+  resources. On normal stop, sessions and queues are retired first.
+  Startup failure can supply NIL; clean up partially created resources.
+  The default calls =clack:stop= for a non-NIL handle.
+- =transport-worker-limit (backend)= reports a finite default worker
+  count, or NIL. Admission limits must leave a free request worker when
+  the backend dedicates a thread to each stream.
+- =serve-stream (backend app env queue writer batch initial-p period)=
+  takes ownership on successful return. The default keeps a blocking
+  writer on the request thread. For an asynchronous transport schedule
+  an initial batch when =initial-p= is true, then run on queue activity
+  and at least every =period= seconds when writable. Call
+  =(funcall batch sink timeout)= serially per stream. A character
+  output stream assembles a whole batch; a function consumes strings.
+  Use timeout zero on nonblocking paths. Close the queue and finish or
+  abort the writer on disconnect or failure. A successful write is not
+  proof of browser delivery.
+
+Woo's private buffer check and libev watcher management stay confined to
+[[file:src/woo-stream.lisp][the Woo adapter]]. The proposed upstream callback API for
+[[https://github.com/fukamachi/woo/issues/134][Woo #134]] is not a dependency. Loop dispatch alone does not report
+write completion or replace backpressure. [[file:tools/test-transports][The isolation checks]] run
+each load boundary in a separate Lisp and exercise real listeners.
 
 * Request and rendering lifecycle
 
