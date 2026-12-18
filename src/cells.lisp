@@ -24,6 +24,8 @@
 
 (defvar *current-graph* (make-graph))
 (defvar *held-graph* nil)
+(defvar *effect-jobs* :inactive
+  "Thread-local delivery queue, shared by writes from an effect callback.")
 
 (defvar *cell-lock*
   (graph-lock *current-graph*)
@@ -49,6 +51,16 @@
              (*cell-lock* (graph-lock ,g)))
          ,@body))))
 
+(defmacro with-effect-delivery (&body body)
+  ;; Only the outermost lock drains. Effect writes append to a later wave.
+  (let ((run (gensym "RUN")))
+    `(flet ((,run () ,@body))
+       (if (eq *effect-jobs* :inactive)
+           (let ((*effect-jobs* nil))
+             (multiple-value-prog1 (,run)
+               (when *effect-jobs* (drain-effects))))
+           (,run)))))
+
 (defmacro with-graph-lock ((graph) &body body)
   ;; Avoid acquiring the same recursive mutex for each dependency read.
   (let ((g (gensym "GRAPH")) (run (gensym "RUN")))
@@ -58,18 +70,17 @@
          (if (eq ,g *held-graph*)
              (,run)
              (with-graph (,g)
-               (bordeaux-threads:with-recursive-lock-held (*cell-lock*)
-                 (let ((*held-graph* ,g))
-                   (,run)))))))))
+               (with-effect-delivery
+                 (bordeaux-threads:with-recursive-lock-held (*cell-lock*)
+                   (let ((*held-graph* ,g))
+                     (,run))))))))))
 
 (defmacro with-cell-lock (&body body)
   "Execute BODY while holding the selected graph's lock."
-  `(bordeaux-threads:with-recursive-lock-held (*cell-lock*)
-     (let ((*held-graph* *current-graph*))
-       ,@body)))
+  `(with-graph-lock (*current-graph*) ,@body))
 
 (defgeneric graph-of (node)
-  (:documentation "Return the owning graph of a cell or propagator."))
+  (:documentation "Return the owning graph of a cell, propagator or effect."))
 
 (defclass graph-node ()
   ((graph :initform (current-graph) :reader graph-of :type graph)))
@@ -130,7 +141,7 @@ Returns them in the order they were collected."
   ((rounds    :initarg :rounds    :reader propagation-limit-rounds)
    (remaining :initarg :remaining :reader propagation-limit-remaining))
   (:report (lambda (c s)
-             (format s "Propagation did not converge after ~D rounds (~D cells still queued)."
+             (format s "Propagation did not converge after ~D rounds (~D items still queued)."
                      (propagation-limit-rounds c)
                      (propagation-limit-remaining c)))))
 
@@ -152,6 +163,8 @@ Bind to NIL for the legacy immediate, possibly glitching propagation order.")
   (propagators nil)
   (observers nil)
   (originals (make-hash-table :test 'eq))
+  (effects nil)
+  (effect-changes nil)
   (patches nil)
   (flushing-p nil))
 
@@ -263,22 +276,29 @@ Thread-safe: acquires the cell graph lock."
 (defstruct cell-watcher
   "A watcher entry pairing a callback with an optional target cell for transaction ordering."
   (fn     nil :type (or function null))
-  (target nil))
+  (target nil)
+  (owner nil)
+  (cleanup nil))
 
-(defun watch (cell fn &key target)
+(defun watch (cell fn &key target owner)
   "Register FN as a watcher on CELL.
 FN is called with (new-value old-value) whenever the cell changes.
 Inside a transaction, ordinary watchers receive the settled value and
 the first old value once per round, unless these compare equal.
 TARGET optionally references the downstream cell (for transaction scheduling).
+OWNER optionally removes the watcher when disposed.
 Thread-safe: acquires the cell graph lock.
 Returns the watcher entry."
   (with-graph-lock ((graph-of cell))
     (when (and (typep target 'graph-node)
                (not (eq (graph-of target) (current-graph))))
       (error 'graph-mismatch))
-    (let ((entry (make-cell-watcher :fn fn :target target)))
+    (when owner (check-type owner resource-scope))
+    (let ((entry (make-cell-watcher :fn fn :target target :owner owner)))
       (push entry (cell-watchers cell))
+      (when owner
+        (setf (cell-watcher-cleanup entry) (lambda () (unwatch cell entry)))
+        (on-dispose owner (cell-watcher-cleanup entry)))
       entry)))
 
 (defun unwatch (cell entry)
@@ -287,12 +307,14 @@ ENTRY may be a cell-watcher struct or the original function.
 Thread-safe: acquires the cell graph lock."
   (with-graph-lock ((graph-of cell))
     (setf (cell-watchers cell)
-          (remove entry (cell-watchers cell)
-                 :test (lambda (e w)
-                         (if (cell-watcher-p e)
-                             (eq e w)
-                             (and (cell-watcher-p w)
-                                  (eq e (cell-watcher-fn w))))))))
+          (remove-if
+           (lambda (w)
+             (when (or (eq w entry) (and (cell-watcher-p w) (eq entry (cell-watcher-fn w))))
+               (when (and (cell-watcher-p w) (cell-watcher-owner w))
+                 (forget-cleanup (cell-watcher-owner w) (cell-watcher-cleanup w))
+                 (setf (cell-watcher-owner w) nil (cell-watcher-cleanup w) nil))
+               t))
+           (cell-watchers cell))))
   entry)
 
 (defun watcher-target (entry)
@@ -300,13 +322,105 @@ Thread-safe: acquires the cell graph lock."
   (when (cell-watcher-p entry)
     (cell-watcher-target entry)))
 
+(defun watcher-active-p (entry)
+  ;; A newer cleanup can write a cell before its older subscription is detached.
+  (or (not (cell-watcher-p entry))
+      (not (cell-watcher-owner entry))
+      (not (disposed-p (cell-watcher-owner entry)))))
+
+;;; Effects observe final values, not individual rounds of watcher feedback.
+
+(defclass effect (graph-node)
+  ((inputs :initarg :inputs :accessor effect-inputs)
+   (fn :initarg :fn :accessor effect-fn)
+   (scheduler :initarg :scheduler :accessor effect-scheduler)
+   (owner :initarg :owner :accessor effect-owner)
+   (cleanup :initform nil :accessor effect-cleanup)
+   (subscriptions :initform nil :accessor effect-subscriptions))
+  (:documentation "A disposable subscription to a settled tuple of cell values."))
+
+(defmethod disposed-p ((effect effect))
+  (with-graph-lock ((graph-of effect))
+    (or (null (effect-fn effect))
+        (and (effect-owner effect) (disposed-p (effect-owner effect))))))
+
+(defmethod dispose ((effect effect))
+  (with-graph-lock ((graph-of effect))
+    (when (effect-fn effect)
+      (dolist (pair (effect-subscriptions effect))
+        (unwatch (car pair) (cdr pair)))
+      (when (effect-owner effect)
+        (forget-cleanup (effect-owner effect) (effect-cleanup effect)))
+      (setf (effect-subscriptions effect) nil (effect-inputs effect) nil
+            (effect-owner effect) nil (effect-cleanup effect) nil
+            (effect-scheduler effect) nil (effect-fn effect) nil)
+      t)))
+
+(defun queue-effect (effect)
+  (unless (disposed-p effect)
+    (let ((values (mapcar (lambda (cell) (slot-value cell 'value)) (effect-inputs effect))))
+      (push (cons effect values) *effect-jobs*))))
+
+(defun make-effect (inputs fn &key owner (scheduler #'funcall))
+  "Subscribe FN to a nonempty list of cells in one graph. No initial call.
+After a net change, pass final values as positional arguments once per outer
+transaction. SCHEDULER receives a zero-argument job after graph unlock;
+by default it runs on the writing thread. Dispose the handle or its OWNER
+to detach subscriptions and invalidate jobs that have not yet started."
+  (check-type inputs cons)
+  (check-type fn function)
+  (check-type scheduler function)
+  (when owner (check-type owner resource-scope))
+  (let ((graph (graph-of (first inputs))))
+    (dolist (cell inputs)
+      (check-type cell cell)
+      (unless (eq graph (graph-of cell)) (error 'graph-mismatch)))
+    (with-graph-lock (graph)
+      (let* ((effect (make-instance 'effect :inputs (copy-list inputs) :fn fn
+                                    :owner owner :scheduler scheduler))
+             (immediate (lambda (new old)
+                          (declare (ignore new old))
+                          (queue-effect effect))))
+        (dolist (cell (remove-duplicates inputs))
+          (push (cons cell (watch cell immediate :target effect))
+                (effect-subscriptions effect)))
+        (when owner
+          (setf (effect-cleanup effect) (lambda () (dispose effect)))
+          (on-dispose owner (effect-cleanup effect)))
+        effect))))
+
+(defun dispatch-effect (effect values)
+  ;; A scheduler may retain the job across unmount or run it on another thread.
+  (let ((graph (graph-of effect)))
+    (flet ((claim (reader)
+             (with-graph-lock (graph)
+               (unless (disposed-p effect) (funcall reader effect)))))
+      (let ((scheduler (claim #'effect-scheduler)))
+        (when scheduler
+          (funcall scheduler
+                   (lambda ()
+                     (with-graph (graph)
+                       (let ((fn (claim #'effect-fn)))
+                         (when fn (apply fn values)))))))))))
+
+(defun drain-effects ()
+  (let ((failure nil))
+    (loop for wave from 1 while *effect-jobs* do
+      (when (and *max-propagation-rounds* (> wave *max-propagation-rounds*))
+        (error 'propagation-limit-exceeded :rounds wave :remaining (length *effect-jobs*)))
+      (dolist (job (nreverse (shiftf *effect-jobs* nil)))
+        (handler-case (dispatch-effect (car job) (cdr job))
+          (error (e) (unless failure (setf failure e))))))
+    (when failure (error failure))))
+
 (defun notify-watchers (cell new-value old-value)
   "Schedule a change in a transaction, or deliver it synchronously."
   (dolist (entry (cell-watchers cell))
     (if *transaction*
         (tx-schedule *transaction* cell entry old-value)
-        (funcall (if (cell-watcher-p entry) (cell-watcher-fn entry) entry)
-                 new-value old-value))))
+        (when (watcher-active-p entry)
+          (funcall (if (cell-watcher-p entry) (cell-watcher-fn entry) entry)
+                   new-value old-value)))))
 
 ;;; -------------------------------------------------------
 ;;; Component integration
@@ -315,18 +429,21 @@ Thread-safe: acquires the cell graph lock."
 (defgeneric patch-connected (component mode)
   (:documentation "Render a connected target. The web system supplies the component method."))
 
-(defun connect (cell component &key (mode "morph"))
+(defun connect (cell component &key (mode "morph")
+                                   (owner (when (typep component 'resource-scope) component)))
   "Connect CELL to COMPONENT so that changes auto-patch.
 When CELL's value changes, COMPONENT is re-rendered and a patch event
 is collected into *pending-events* (if bound).
 Transactions coalesce patches for the same component and mode.
+The component owns the subscription by default. Pass :OWNER NIL for manual lifetime.
 Returns the watcher entry (useful for later disconnection)."
   (watch cell
     (lambda (new old)
       (declare (ignore new old))
       (if *transaction*
           (pushnew (cons component mode) (tx-patches *transaction*) :test #'equal)
-          (patch-connected component mode)))))
+          (patch-connected component mode)))
+    :owner owner))
 
 (defun disconnect (cell watcher)
   "Remove a previously connected watcher from CELL."
@@ -541,6 +658,14 @@ Wraps output writes in a transaction to prevent glitches."
     (typecase target
       (cell (tx-mark tx target))
       (propagator (pushnew target (tx-propagators tx)))
+      (effect
+       ;; Unlike ordinary observers, retain originals across every feedback round.
+       (let* ((table (or (tx-effect-changes tx)
+                         (setf (tx-effect-changes tx) (make-hash-table :test 'eq))))
+              (changes (gethash target table)))
+         (unless changes (push target (tx-effects tx)))
+         (unless (assoc cell changes)
+           (push (cons cell old) (gethash target table)))))
       (t
        ;; Keep the first old value even for multiple writes or a NIL value.
        (unless (nth-value 1 (gethash entry (tx-originals tx)))
@@ -582,6 +707,7 @@ Wraps output writes in a transaction to prevent glitches."
     (loop for (cell . entry) in observers
           for (new . old) = (gethash entry originals)
           when (and (member entry (cell-watchers cell))
+                    (watcher-active-p entry)
                     (not (funcall (cell-test cell) old new)))
             do (funcall (if (cell-watcher-p entry) (cell-watcher-fn entry) entry)
                         new old))))
@@ -604,7 +730,12 @@ Wraps output writes in a transaction to prevent glitches."
     (when (and (tx-observers tx) (not (tx-queue tx)) (not (tx-propagators tx)))
       (tx-deliver tx)))
   (dolist (patch (nreverse (tx-patches tx)))
-    (patch-connected (car patch) (cdr patch))))
+    (patch-connected (car patch) (cdr patch)))
+  (loop for effect in (nreverse (tx-effects tx))
+        for changes = (gethash effect (tx-effect-changes tx))
+        when (loop for (cell . old) in changes
+                   thereis (not (funcall (cell-test cell) old (slot-value cell 'value))))
+          do (queue-effect effect)))
 
 ;;; -------------------------------------------------------
 ;;; Rational size guard

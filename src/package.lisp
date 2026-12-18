@@ -242,6 +242,8 @@
    #:make-redirect-event)
   (:import-from #:fluxion.cells
    #:graph #:make-graph #:current-graph #:with-graph #:graph-of #:graph-mismatch
+   #:resource-scope #:make-resource-scope #:on-dispose #:dispose #:disposed-p
+   #:effect #:make-effect
    #:cell #:make-cell #:cell-value #:cell-name
    #:watch #:unwatch #:connect #:disconnect
    #:computed-cell #:make-computed #:recompute
@@ -285,6 +287,8 @@
    #:make-redirect-event
    ;; Cells
    #:graph #:make-graph #:current-graph #:with-graph #:graph-of #:graph-mismatch
+   #:resource-scope #:make-resource-scope #:on-dispose #:dispose #:disposed-p
+   #:effect #:make-effect
    #:cell #:make-cell #:cell-value #:cell-name
    #:watch #:unwatch #:connect #:disconnect
    #:computed-cell #:make-computed #:recompute

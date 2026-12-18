@@ -6,6 +6,7 @@
   :depends-on ("bordeaux-threads")
   :serial t
   :components ((:file "src/lattice-package")
+               (:file "src/resources")
                (:file "src/cells")))
 
 (defsystem "fluxion"
@@ -74,6 +75,7 @@
      (:file "test-cells")
      (:file "test-computed")
      (:file "test-transactions")
+     (:file "test-effects")
      (:file "test-reference-graphs")
      (:file "test-thread-safety")
      (:file "test-session-reaper")
