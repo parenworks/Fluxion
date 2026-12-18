@@ -33,7 +33,8 @@ CADDY
 fi
 node tools/benchmark-http.cjs "$@" --eval '(require :asdf)' \
   --eval '(push (truename "./") asdf:*central-registry*)' \
-  --eval '(asdf:load-system "fluxion")' --load tools/http-fixture.lisp
+  --eval '(asdf:load-system (concatenate (quote string) "fluxion/" (uiop:getenv "FX_SERVER")))' \
+  --load tools/http-fixture.lisp
 SCRIPT
   done
 done

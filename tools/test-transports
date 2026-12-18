@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# ASDF loads are cumulative, so every dependency boundary needs a fresh Lisp.
+set -eu
+if (( $# == 0 )); then set -- sbcl --noinform --non-interactive; fi
+for system in fluxion/core fluxion/web fluxion/woo fluxion/hunchentoot fluxion; do
+  FX_SYSTEM="$system" bwrap --die-with-parent --unshare-net --ro-bind / / \
+    --dev /dev --proc /proc --tmpfs /tmp --setenv XDG_CACHE_HOME /tmp/cache \
+    "$@" --eval '(require :asdf)' --eval '(push (truename "./") asdf:*central-registry*)' \
+    --load tools/transport-check.lisp
+done

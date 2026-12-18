@@ -38,10 +38,35 @@
       (is (equal '(("page" . "hello world") ("empty" . ""))
                  (fluxion.server::action-parameters literal form))))))
 
-(test supported-backends-are-preloaded
-  "Issue #2: a deployed image must not need Quicklisp on the first request."
-  (is (not (null (find-package :clack.handler.hunchentoot))))
-  (is (not (null (find-package :clack.handler.woo)))))
+(test selected-backends-are-preloaded
+  "Issue #2: Clack's first package lookup must work without invoking ASDF."
+  (is (fboundp 'clack/handler/fluxion-hunchentoot:run))
+  (is (fboundp 'clack/handler/fluxion-woo:run))
+  (is (eq :woo (fluxion.server:app-server (fx:make-fluxion-app)))))
+
+(defmethod fluxion.server:transport-worker-limit ((backend (eql :test-listener))) 2)
+
+(defmethod fluxion.server:open-transport ((backend (eql :test-listener)) app handler address debug)
+  (declare (ignore address debug))
+  (list (fluxion.server:app-port app) handler))
+
+(defmethod fluxion.server:close-transport ((backend (eql :test-listener)) app handle)
+  (declare (ignore app))
+  (setf (second handle) nil))
+
+(test custom-listener-lifecycle
+  (signals error (fx:make-fluxion-app :server :test-listener :max-streams 2))
+  (let ((app (fx:make-fluxion-app :server :test-listener :max-streams 1))
+        (handle nil))
+    (unwind-protect
+         (progn
+           (fx:start app nil :port 5432)
+           (setf handle (fx:app-handler app))
+           (is (= 5432 (first handle)))
+           (is (= 200 (first (funcall (second handle) '(:path-info "/health"))))))
+      (fx:stop app))
+    (is (null (second handle)))
+    (is (null (fx:app-handler app)))))
 
 ;;; -------------------------------------------------------
 ;;; Session tests

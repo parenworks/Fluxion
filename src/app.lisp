@@ -86,7 +86,7 @@
                :initform 5000)
    (server     :initarg :server
                :accessor app-server
-               :initform :woo
+               :initform (default-transport)
                :documentation "Clack server backend. :woo (default) or :hunchentoot.")
    (started-at :initform nil
                :accessor app-started-at
@@ -134,11 +134,10 @@
       (error ":MAX-THREAD-COUNT and :MAX-ACCEPT-COUNT require Hunchentoot."))
     (unless (and threads accepts (< threads accepts))
       (error "Supply both worker limits, with :MAX-ACCEPT-COUNT > :MAX-THREAD-COUNT.")))
-  (when (and streams (eq server :hunchentoot))
-    (let ((workers (or threads (hunchentoot:taskmaster-max-thread-count
-                                (make-instance 'hunchentoot:one-thread-per-connection-taskmaster)))))
+  (when streams
+    (let ((workers (or threads (transport-worker-limit server))))
       (when (and workers (>= streams workers))
-        (error ":MAX-STREAMS must leave room for actions in ~D Hunchentoot threads." workers)))))
+        (error ":MAX-STREAMS must leave room for actions in ~D ~A threads." workers server)))))
 
 (defun make-fluxion-app (&key (port 5000) static-dir (session-ttl 3600)
                              max-streams listen-backlog max-thread-count max-accept-count
@@ -147,9 +146,9 @@
                              (parameter-keys :keyword)
                              (session-store (make-instance 'memory-session-store))
                              (session-persistence :manual)
-                             (reaper-interval 60) (server :woo) (request-log t))
+                             (reaper-interval 60) (server (default-transport)) (request-log t))
   "Create a new Fluxion application instance.
-SERVER is the Clack backend: :woo (default) or :hunchentoot.
+SERVER defaults to :woo unless only the Hunchentoot adapter is loaded.
 Woo uses libev for async I/O. Install libev-dev to use it.
 MAX-STREAMS caps admitted SSE queues per app (NIL unlimited, 0 disabled).
 WOO-HTTP-WORKERS opts into parallel Woo request loops (NIL: backend default).

@@ -122,6 +122,10 @@
    #:register-component-factory
    #:find-component
    #:register-action
+   #:open-transport
+   #:close-transport
+   #:serve-stream
+   #:transport-worker-limit
    #:start
    #:stop
    #:patch
@@ -149,6 +153,7 @@
    #:router-handler
    #:app-handler
    #:app-server
+   #:app-port
    #:app-session-lock
    #:app-sessions
    #:push-event

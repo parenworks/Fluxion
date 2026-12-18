@@ -6,6 +6,7 @@ exec bwrap --die-with-parent --unshare-net --ro-bind / / --dev /dev \
   --tmpfs "$PWD/static" "$@" --eval '(require :asdf)' \
   --eval '(push (truename "./") asdf:*central-registry*)' \
   --eval '(asdf:load-system "fluxion/examples")' \
+  --eval '(asdf:load-system "fluxion/hunchentoot")' \
   --load tools/browser-fixture.lisp \
   --eval '(dolist (server (list :woo :hunchentoot))
             (unwind-protect

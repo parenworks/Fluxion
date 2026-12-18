@@ -278,20 +278,19 @@ Returns a Clack response or NIL if the path is not an action route."
                                      ((string= cursor (write-to-string revision)) "reconnect")
                                      (t "gap")))))
                        (t (send-stream-batch app session queue send cursor timeout)))))
-          (if (eq (app-server app) :woo)
-              (start-woo-stream app (getf env :clack.io) queue writer
-                                (lambda () (with-output-to-string (out) (batch out 0)))
-                                cursor (float period 1d0))
-              ;; Hunchentoot must not finalize before the request thread exits.
-              (unwind-protect
-                   (handler-case
-                       (loop until (eq-closed-p queue) do (batch writer period))
-                     (stream-error () nil)
-                     (error (e)
-                       (when (app-request-log app)
-                         (format *error-output* "~&Fluxion stream stopped: ~A~%" e))))
-                (close-event-queue queue)
-                (ignore-errors (funcall writer nil :close t)))))))))
+          (serve-stream (app-server app) app env queue writer #'batch cursor period))))))
+
+(defmethod serve-stream (backend app env queue writer batch initial-p period)
+  ;; Blocking Clack transports finalize the response when the request returns.
+  (unwind-protect
+       (handler-case
+           (loop until (eq-closed-p queue) do (funcall batch writer period))
+         (stream-error () nil)
+         (error (e)
+           (when (app-request-log app)
+             (format *error-output* "~&Fluxion stream stopped: ~A~%" e))))
+    (close-event-queue queue)
+    (ignore-errors (funcall writer nil :close t))))
 
 (defun open-session-stream (app env)
   (let* ((cursor (stream-cursor env))
@@ -422,35 +421,8 @@ HTML page response."
 ;;; Start / Stop
 ;;; -------------------------------------------------------
 
-#+(and linux sbcl)
-(defun wrap-hunchentoot-transport (handler)
-  ;; Clack writes headers and body separately. Nagle plus delayed ACKs can
-  ;; stall small keep-alive responses for ~40 ms. Scope the option to our
-  ;; own acceptor, not a process-wide Hunchentoot method. Older adapters
-  ;; may not bind the client socket.
-  (let ((socket-var (find-symbol "*CLIENT-SOCKET*" :clack.handler.hunchentoot)))
-    (if socket-var
-        (lambda (env)
-          (when (and (boundp socket-var) (symbol-value socket-var))
-            (setf (usocket:socket-option (symbol-value socket-var) :tcp-nodelay) t))
-          (funcall handler env))
-        handler)))
-
-(defun transport-options (app)
-  (let ((backlog (app-listen-backlog app))
-        (threads (app-max-thread-count app)))
-    (case (app-server app)
-      (:hunchentoot
-       (append (if backlog
-                   (list :server :fluxion-hunchentoot :use-thread nil :listen-backlog backlog)
-                   (list :server :hunchentoot))
-               (when threads
-                 (list :max-thread-count threads :max-accept-count (app-max-accept-count app)))))
-      (:woo (append (list :server :woo)
-                    (when backlog (list :backlog backlog))
-                    (when (app-woo-http-workers app)
-                      (list :worker-num (app-woo-http-workers app)))))
-      (otherwise (list :server (app-server app))))))
+(defmethod open-transport (backend app handler address debug)
+  (clack:clackup handler :port (app-port app) :address address :debug debug :server backend))
 
 (defgeneric start (app page-handler &key)
   (:documentation "Start the Fluxion application server. FLUXION-APP accepts
@@ -461,6 +433,7 @@ HTML page response."
                                                       (address "127.0.0.1")
                                                       (debug t))
   (when (app-handler app) (error "Fluxion app is already running."))
+  (ensure-transport (if server-supplied-p server (app-server app)))
   (validate-capacity (if server-supplied-p server (app-server app))
                      (app-listen-backlog app) (app-max-thread-count app)
                      (app-max-accept-count app) (stream-budget-limit (app-stream-budget app))
@@ -474,19 +447,15 @@ HTML page response."
       (setf (app-session-generation app) (gensym))))
   (setf (app-started-at app) (get-universal-time))
   (let ((clack-app (wrap-handler (make-clack-app app page-handler) app)))
-    #+(and linux sbcl)
-    (when (eq (app-server app) :hunchentoot)
-      (setf clack-app (wrap-hunchentoot-transport clack-app)))
     (handler-case
         (progn
-          (when (eq (app-server app) :woo) (start-stream-pool app))
           (setf (app-handler app)
-                (apply #'clack:clackup clack-app :port (app-port app)
-                       :address address :debug debug (transport-options app)))
+                (open-transport (app-server app) app clack-app address debug))
           (start-session-reaper app)
           app)
       (error (e)
-        (stop-stream-pool app)
+        (close-transport (app-server app) app (app-handler app))
+        (setf (app-handler app) nil)
         (error e)))))
 
 (defgeneric stop (app)
@@ -496,8 +465,7 @@ Does not delete stored session records or dispose caller-owned global components
 (defmethod stop ((app fluxion-app))
   (stop-session-reaper app)
   (stop-app-sessions app)
-  (stop-stream-pool app)
   (when (app-handler app)
-    (clack:stop (app-handler app))
+    (close-transport (app-server app) app (app-handler app))
     (setf (app-handler app) nil))
   app)

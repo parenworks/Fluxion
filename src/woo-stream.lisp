@@ -1,6 +1,13 @@
 ;;;; Woo owns the socket and both watchers. Workers only prepare SSE data
 ;;;; and signal ev_async_send. They never wait for a client to read it.
 
+;; Clack probes a slash-named package before its legacy dotted name.
+;; Use our own name to avoid a runtime ASDF load in deployed images.
+(defpackage #:clack/handler/fluxion-woo
+  (:use #:cl)
+  (:import-from #:woo #:run #:stop)
+  (:export #:run #:stop))
+
 (in-package #:fluxion.server)
 
 (defstruct stream-pool
@@ -162,3 +169,20 @@
         (setf (eq-notify queue) #'schedule)
         (when (or initial-p (eq-events queue) (eq-closed-p queue))
           (schedule))))))
+
+(defmethod serve-stream ((backend (eql :woo)) app env queue writer batch initial-p period)
+  (start-woo-stream app (getf env :clack.io) queue writer
+                    (lambda () (with-output-to-string (out) (funcall batch out 0)))
+                    initial-p (float period 1d0)))
+
+(defmethod open-transport ((backend (eql :woo)) app handler address debug)
+  (start-stream-pool app)
+  (apply #'clack:clackup handler :port (app-port app) :address address :debug debug
+         :server :fluxion-woo
+         (append (when (app-listen-backlog app) (list :backlog (app-listen-backlog app)))
+                 (when (app-woo-http-workers app) (list :worker-num (app-woo-http-workers app))))))
+
+(defmethod close-transport :before ((backend (eql :woo)) app handle)
+  (stop-stream-pool app))
+
+(pushnew :woo *loaded-transports*)

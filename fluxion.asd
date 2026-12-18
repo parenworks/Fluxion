@@ -16,24 +16,11 @@
   :licence "MIT"
   :description "A Common Lisp framework for live, server-driven reactive web interfaces built around CLOS."
   :in-order-to ((test-op (test-op "fluxion/tests")))
-  :depends-on ("fluxion/lattice"
-               "alexandria"
-               "spinneret"
-               "clack"
-               "quri"
-               "lack"
-               "cl-json"
-               "babel"
-               "ironclad"
-               "bordeaux-threads"
-               "usocket"
-               "hunchentoot"
-               "clack-handler-hunchentoot"
-               "cffi"
-               "lev"
-               "woo"
-               "clack-handler-woo"
-               "cl-ppcre")
+  :depends-on ("fluxion/woo"))
+
+(defsystem "fluxion/core"
+  :description "Components, rendering, event protocol and validation without Clack."
+  :depends-on ("fluxion/lattice" "alexandria" "spinneret" "cl-json" "cl-ppcre")
   :serial t
   :components
   ((:module "src"
@@ -45,7 +32,17 @@
      (:file "signals")
      (:file "components")
      (:file "render")
-     (:file "validation")
+     (:file "validation")))))
+
+(defsystem "fluxion/web"
+  :description "Sessions, routing, Clack request handling and the transport protocol."
+  :depends-on ("fluxion/core" "clack" "quri" "babel" "ironclad" "bordeaux-threads")
+  :serial t
+  :components
+  ((:module "src"
+    :serial t
+    :components
+    ((:file "transport")
      (:file "conditions")
      (:file "csrf")
      (:file "event-queue")
@@ -56,13 +53,21 @@
      (:file "middleware")
      (:file "router")
      (:file "reaper")
-     (:file "hunchentoot-transport")
-     (:file "woo-stream")
      (:file "handler")))))
+
+(defsystem "fluxion/woo"
+  :description "Woo listener and asynchronous SSE transport."
+  :depends-on ("fluxion/web" "woo" "clack-handler-woo" "clack-socket" "cffi" "lev")
+  :components ((:file "src/woo-stream")))
+
+(defsystem "fluxion/hunchentoot"
+  :description "Hunchentoot listener and request-thread SSE transport."
+  :depends-on ("fluxion/web" "hunchentoot" "clack-handler-hunchentoot" "usocket")
+  :components ((:file "src/hunchentoot-transport")))
 
 (defsystem "fluxion/tests"
   :description "Test suite for Fluxion."
-  :depends-on ("fluxion" "fluxion/client" "fiveam" "dexador" "usocket")
+  :depends-on ("fluxion" "fluxion/hunchentoot" "fluxion/client" "fiveam" "dexador" "usocket")
   :perform (test-op (op system)
              (unless (uiop:symbol-call :fluxion.tests :run-all-tests)
                (error "Fluxion regression suite failed.")))
@@ -95,7 +100,7 @@
 
 (defsystem "fluxion/client"
   :description "Parenscript browser runtime for Fluxion."
-  :depends-on ("parenscript" "fluxion")
+  :depends-on ("parenscript" "fluxion/core")
   :serial t
   :components
   ((:module "client"
@@ -182,7 +187,7 @@
 
 (defsystem "fluxion/auth"
   :description "Authentication interface with login/logout and session binding."
-  :depends-on ("fluxion" "fluxion/user" "ironclad")
+  :depends-on ("fluxion/web" "fluxion/user" "ironclad")
   :serial t
   :components
   ((:module "db"
@@ -252,7 +257,7 @@
 
 (defsystem "fluxion/api"
   :description "REST API endpoint system with JSON serialization."
-  :depends-on ("fluxion" "cl-json" "babel")
+  :depends-on ("fluxion/web" "cl-json" "babel")
   :serial t
   :components
   ((:module "src"
@@ -279,7 +284,7 @@
 
 (defsystem "fluxion/session-db"
   :description "Database-backed session persistence."
-  :depends-on ("fluxion" "fluxion/db")
+  :depends-on ("fluxion/web" "fluxion/db")
   :serial t
   :components
   ((:module "db"
