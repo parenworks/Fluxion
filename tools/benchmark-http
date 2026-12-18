@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+set -eu
+if (( $# == 0 )); then set -- sbcl --noinform --non-interactive; fi
+# Each pair gets its own loopback, Lisp process, compiler cache and load generator.
+for server in ${SERVERS:-woo hunchentoot}; do
+  for scope in ${SCOPES:-shared session}; do
+    FX_SERVER="$server" FX_SCOPE="$scope" \
+      bwrap --die-with-parent --unshare-net --ro-bind / / --dev /dev --proc /proc \
+        --tmpfs /tmp --setenv XDG_CACHE_HOME /tmp/cache \
+        node tools/benchmark-http.cjs "$@" --eval '(require :asdf)' \
+          --eval '(push (truename "./") asdf:*central-registry*)' \
+          --eval '(asdf:load-system "fluxion")' --load tools/http-fixture.lisp
+  done
+done
