@@ -12,7 +12,9 @@
 ;;; -------------------------------------------------------
 
 (defclass backend ()
-  ()
+  ((subscriptions :initform nil :accessor subscriptions)
+   (subscription-lock :initform (bordeaux-threads:make-lock "Fluxion subscriptions")
+                      :reader subscription-lock))
   (:documentation "Abstract base class for database backends.
 Every backend (SQLite, PostgreSQL, etc.) subclasses this and implements
 the required generic functions."))
@@ -265,33 +267,70 @@ Safe to call on every restart; existing indexes are left untouched."
   (%ensure-index (%ensure-connected) (string collection) (string index-name)
                  fields :unique unique :method method))
 
-(defvar *commit-hooks* nil)
+(defstruct commit-frame backend hooks changes)
+(defvar *commit-frame* nil)
+
+(defgeneric call-with-query-context (backend function)
+  (:method (backend function)
+    (let ((*backend* backend)) (funcall function))))
+
+(defgeneric publish-changes (backend keys)
+  ;; The optional reactive system supplies the backend method.
+  (:method (backend keys) (declare (ignore backend keys)) nil))
+
+(defun active-frame (backend)
+  (and *commit-frame* (eq backend (commit-frame-backend *commit-frame*)) *commit-frame*))
+
+(defun record-changes (backend keys)
+  (let ((frame (active-frame backend)))
+    (if frame
+        (dolist (key keys)
+          (pushnew key (commit-frame-changes frame) :test #'equalp))
+        (publish-changes backend keys))))
+
+(defun invalidate-queries (&rest keys)
+  "Refresh projections of the current backend matching any collection string or
+attribute symbol. No keys means all. Inside WITH-TRANSACTION wait for commit;
+otherwise call only after the external writer has committed."
+  (dolist (key keys) (check-type key (or string (and symbol (not null)))))
+  (record-changes (current-backend) (or keys '(t))))
 
 (defun after-commit (function)
   "Queue a zero-argument function inside DB:WITH-TRANSACTION.
 Callbacks run in registration order after a successful commit, outside
 the backend lock. Errors propagate after commit; delivery is not durable."
-  (unless (and *commit-hooks* (eq *backend* (car *commit-hooks*)))
+  (unless (active-frame *backend*)
     (error "AFTER-COMMIT requires an active transaction on this backend."))
   (check-type function function)
-  (push function (cdr *commit-hooks*))
+  (push function (commit-frame-hooks *commit-frame*))
   function)
 
 (defun call-with-transaction (thunk)
   (let* ((backend (%ensure-connected))
-         (hooks (list backend)))
+         (frame (make-commit-frame :backend backend)))
     (multiple-value-prog1
-        (let ((*commit-hooks* hooks))
+        (let ((*commit-frame* frame))
           (%execute-transaction backend
             (lambda ()
               ;; A backend may retry the body. Never publish a failed attempt.
-              (setf (cdr hooks) nil)
+              (setf (commit-frame-hooks frame) nil (commit-frame-changes frame) nil)
               (funcall thunk))))
       ;; Where a driver supports nested transactions, a successful inner
       ;; transaction still cannot publish until the outer transaction commits.
-      (if (and *commit-hooks* (eq backend (car *commit-hooks*)))
-          (setf (cdr *commit-hooks*) (nconc (cdr hooks) (cdr *commit-hooks*)))
-          (dolist (fn (nreverse (cdr hooks))) (funcall fn))))))
+      (let ((hooks (commit-frame-hooks frame))
+            (keys (commit-frame-changes frame)))
+        (if (active-frame backend)
+            (progn
+              (record-changes backend keys)
+              (setf (commit-frame-hooks *commit-frame*)
+                    (nconc hooks (commit-frame-hooks *commit-frame*))))
+            (let ((failure nil))
+              (when keys
+                (handler-case (publish-changes backend keys)
+                  (error (e) (setf failure e))))
+              ;; A projection failure must not suppress application hooks.
+              (dolist (fn (nreverse hooks)) (funcall fn))
+              (when failure (error failure))))))))
 
 (defmacro with-transaction (() &body body)
   "Execute BODY within a database transaction.

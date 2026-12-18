@@ -4,6 +4,9 @@
 (defpackage #:fluxion.db.tests
   (:use #:cl #:fiveam)
   (:local-nicknames (#:db #:fluxion.db)
+                    (#:rq #:fluxion.db.reactive)
+                    (#:cells #:fluxion.cells)
+                    (#:bt #:bordeaux-threads)
                     (#:q #:fluxion.db.query)
                     (#:dm #:fluxion.db.model))
   (:export #:run-db-tests))

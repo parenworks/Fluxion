@@ -1417,6 +1417,11 @@ Abstract base class for database backends.
 Every backend (SQLite, PostgreSQL, etc.) subclasses this and implements
 the required generic functions.
 
+Slots:
+
+- **`subscriptions`**
+- **`subscription-lock`**
+
 ### Class: `collection-already-exists`
 
 ### Class: `collection-error`
@@ -1590,6 +1595,10 @@ Example: (db:find-by-id "users" 42)
 **`insert (collection data)`** - Insert DATA (an alist) into COLLECTION. Returns the new record's ID.
 Example: (db:insert "users" '(("name" . "Alice") ("role" . "admin")))
 
+**`invalidate-queries (&rest keys)`** - Refresh projections of the current backend matching any collection string or
+attribute symbol. No keys means all. Inside WITH-TRANSACTION wait for commit;
+otherwise call only after the external writer has committed.
+
 **`iterate (collection query function &key fields skip amount sort unique)`** - Call FUNCTION once per matching record (as alist) from COLLECTION.
 Example: (db:iterate "users" (db:query :all) #'print)
 
@@ -1748,6 +1757,50 @@ Includes _id if set.
 **`save (model)`** - Save MODEL to the database.
 If the model is new (no ID), inserts it.
 If the model has an ID, updates the existing record.
+
+---
+
+## Reactive queries - commit-driven Lattice projections
+
+Package: `fluxion.db.reactive`
+
+### Class: `projection-refresh-error`
+
+A committed invalidation failed to refresh a projection. Do not replay the write.
+
+Slots:
+
+- **`cause`**
+
+### Class: `reactive-query`
+
+A disposable, database-backed cell. Read it with CELL-VALUE.
+
+Slots:
+
+- **`backend`**
+- **`keys`**
+- **`reader`**
+- **`owner`**
+- **`cleanup`**
+- **`ready`**
+- **`generation`**
+- **`versioned`**
+- **`revision`**
+
+### Generic Functions
+
+**`refresh-error-cause (condition)`**
+
+### Functions
+
+**`make-reactive-query (reader &key (backend (current-backend)) (depends-on t) owner name (test #'equal) versioned)`** - Read READER now and after matching commits. Return a disposable Lattice cell
+in the selected graph. DEPENDS-ON is T for all writes, or a nonempty list of
+collection strings or attribute symbols. With VERSIONED, READER must return
+a strictly increasing nonnegative revision as its second value for each new
+database snapshot. OWNER may be a resource scope.
+
+**`refresh-query (query)`** - Synchronously reread one live projection outside a transaction, e.g. on reconnect.
 
 ---
 

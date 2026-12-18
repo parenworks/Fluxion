@@ -7,6 +7,7 @@
 (defpackage #:fluxion.db.sqlite
   (:use #:cl)
   (:local-nicknames (#:db #:fluxion.db)
+                    (#:bt #:bordeaux-threads)
                     (#:q #:fluxion.db.query))
   (:export
    #:sqlite-backend
@@ -23,6 +24,8 @@
              :initform ":memory:"
              :accessor backend-database
              :documentation "Path to SQLite database file, or \":memory:\" for in-memory.")
+   (lock :initform (bt:make-recursive-lock "Fluxion SQLite connection")
+         :reader backend-lock)
    (handle :initform nil
            :accessor backend-handle
            :documentation "Active SQLite connection handle."))
@@ -57,9 +60,10 @@
                               (backend-database backend) e)))))
 
 (defmethod db:disconnect ((backend sqlite-backend))
-  (when (backend-handle backend)
-    (sqlite:disconnect (backend-handle backend))
-    (setf (backend-handle backend) nil))
+  (bt:with-recursive-lock-held ((backend-lock backend))
+    (when (backend-handle backend)
+      (sqlite:disconnect (backend-handle backend))
+      (setf (backend-handle backend) nil)))
   (when (eq db:*backend* backend)
     (setf db:*backend* nil)))
 
@@ -77,6 +81,10 @@
 
 (defun %execute (backend sql &optional params)
   "Execute a non-query SQL statement with parameters."
+  (bt:with-recursive-lock-held ((backend-lock backend))
+    (execute-locked backend sql params)))
+
+(defun execute-locked (backend sql params)
   (let ((handle (%handle backend)))
     (if params
         (let ((stmt (sqlite:prepare-statement handle sql)))
@@ -91,6 +99,10 @@
 
 (defun %query-rows (backend sql &optional params)
   "Execute a query and return results as a list of alists."
+  (bt:with-recursive-lock-held ((backend-lock backend))
+    (query-rows-locked backend sql params)))
+
+(defun query-rows-locked (backend sql params)
   (let* ((handle (%handle backend))
          (stmt (sqlite:prepare-statement handle sql)))
     (unwind-protect
@@ -213,8 +225,9 @@ SQLite does not support the METHOD (index type) option; it is ignored."
 
 (defmethod db:%insert ((backend sqlite-backend) collection data)
   (let ((compiled (q:compile-insert collection data)))
-    (%execute backend (car compiled) (cdr compiled))
-    (%last-insert-id backend)))
+    (bt:with-recursive-lock-held ((backend-lock backend))
+      (execute-locked backend (car compiled) (cdr compiled))
+      (%last-insert-id backend))))
 
 (defmethod db:%select ((backend sqlite-backend) collection query
                         &key fields skip amount sort unique)
@@ -270,6 +283,11 @@ pairs are applied.  Use this method where full-text search columns
                           :sort sort :unique unique)))
     (dolist (row rows)
       (funcall function row))))
+
+;; SQLite isolates connections, not threads sharing the same handle.
+(defmethod db:%execute-transaction :around ((backend sqlite-backend) thunk)
+  (bt:with-recursive-lock-held ((backend-lock backend))
+    (call-next-method)))
 
 (defmethod db:%execute-transaction ((backend sqlite-backend) thunk)
   (let ((handle (%handle backend))

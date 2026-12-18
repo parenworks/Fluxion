@@ -27,6 +27,7 @@ opening a database or loading either database driver.
   fluxion --> fluxion/woo ---------+
   fluxion/hunchentoot -------------+--> fluxion/web --> fluxion/core --> fluxion/lattice
   fluxion/client --> fluxion/core
+  fluxion/db-reactive --> fluxion/lattice + fluxion/db
   fluxion/session-db --> fluxion/web + fluxion/db
   fluxion/auth    -->  fluxion/web + fluxion/user --> fluxion/db
   fluxion/db-pg     --+
@@ -41,6 +42,7 @@ opening a database or loading either database driver.
 | rdb | Relational operations | Application-specific SQL |
 | db-sqlite, db-pg | Driver and SQL dialect | UI scheduling |
 | db-kairos | Native Datalog, temporal views, datom commits | SQL collection emulation |
+| db-reactive | Per-backend query subscriptions and refresh | SQL parsing, change feeds, durable delivery |
 | migrate | Schema version transitions | Application startup policy |
 | session-db | Persistent session adapter | Component instances, queues |
 | user, auth, ban, profile | Optional application services | The cell graph |
@@ -214,6 +216,32 @@ written with the business data and an idempotent consumer. An in-memory
 callback cannot provide durable delivery. Where several writers can finish
 out of order, compare durable revisions before replacing a newer projection.
 
+** Commit-driven projections
+
+[[file:db/reactive.lisp][Query cells]] subscribe to a backend instance, not a database path or a
+global event bus. A transaction frame deduplicates affected collection
+strings and native attribute symbols. Nested PostgreSQL savepoints merge
+into the parent on success. Rollbacks, non-local exits and abandoned retry
+attempts discard their frames. Shared SQLite handles serialize access
+through the transaction boundary, including retrieval of the insert ID.
+
+1. After the driver returns, reserve one refresh per matching query under
+   the subscription lock. A commit during initial setup forces another
+   initial read. Neither readers nor graph code run under this lock.
+2. Read outside the graph, using the captured database backend. Kairos
+   binds its peer for the read. Release driver locks before publication.
+3. Group successful results by graph. Inside a cell transaction, reject
+   disposed queries and superseded tickets. A versioned reader instead
+   requires a strictly newer durable revision. Versions advance even for
+   equal results; cell versions advance only on a changed value.
+4. Deliver effects outside the graph lock. Suppress collection of events
+   into the caller's action response: other sessions must use their own
+   queues. Attempt application commit hooks even on projection failure.
+
+This is synchronous latest-state reconciliation, not a snapshot shared by
+all subscribers, nor an outbox. Use an external commit feed or periodic
+refresh for other writers. See [[file:GUIDE.md][the guide]] and the [[file:tests/test-db-reactive.lisp][race and delivery tests]].
+
 * Concurrency and lifetime
 
 Lattice serialises changes within each graph, not across all graphs.
@@ -338,4 +366,4 @@ See the [[file:ROADMAP.org][development roadmap]] for the next stages. The optio
 =fluxion/db-kairos= system shares connection, transaction and publication
 semantics, not SQL statements. Native Datalog reads use a short, per-backend
 critical section; the SQL-based application services remain separate.
-Reactive projection invalidation is future work, not part of this adapter.
+Load =fluxion/db-reactive= alongside it to observe committed attributes.

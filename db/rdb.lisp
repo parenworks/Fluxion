@@ -234,4 +234,7 @@ Use ? placeholders for parameters.
 
 Example:
   (rdb:sql-execute \"CREATE INDEX idx_users_name ON users (name)\")"
-  (%sql-execute (db:current-backend) sql params))
+  (let ((backend (db:current-backend)))
+    (multiple-value-prog1 (%sql-execute backend sql params)
+      ;; Raw SQL may affect multiple tables, including through triggers.
+      (db::record-changes backend '(t)))))

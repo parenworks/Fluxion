@@ -1165,6 +1165,101 @@ callback. Callbacks run in order, outside the backend transaction. An error
 stops subsequent callbacks but cannot reverse the commit. Re-read the data
 to recover. These callbacks are not a durable event queue.
 
+## Reactive queries
+
+Use a query cell for state you can reconstruct from the database, not
+for an event that must be delivered exactly once. This example runs in
+a fresh Lisp without loading a web server:
+
+```lisp
+(asdf:load-system "fluxion/db-sqlite")
+(asdf:load-system "fluxion/db-reactive")
+
+(let ((fxdb:*backend* nil))
+  (fxdb:with-connection ((fluxion.db.sqlite:make-sqlite-backend))
+    (fxdb:create "tasks" '((title :text) (state :text)))
+    (let* ((open (fluxion.db.reactive:make-reactive-query
+                  (lambda () (fxdb:count "tasks" (fxdb:query (:= state "open"))))
+                  :depends-on '("tasks")))
+           (busy (fluxion.lattice:make-computed
+                  (lambda () (plusp (fluxion.lattice:cell-value open))))))
+      (fxdb:with-transaction ()
+        (fxdb:insert "tasks" '(("title" . "Review") ("state" . "open")))
+        (fxdb:insert "tasks" '(("title" . "Release") ("state" . "open")))
+        (assert (zerop (fluxion.lattice:cell-value open))))
+      (assert (= 2 (fluxion.lattice:cell-value open)))
+      (assert (fluxion.lattice:cell-value busy))
+      (fluxion.lattice:dispose open))))
+```
+
+The reader runs synchronously at construction and once per matching
+successful outer commit, before `after-commit` callbacks. An autocommit
+write is a commit too. Use `:backend` to capture a particular connection
+and `:owner` to tie the query to a component or resource scope. Otherwise
+dispose it explicitly. Disconnecting the backend also detaches its queries.
+Treat the result as a read-only cell and return fresh, immutable data.
+The default equality test is `equal`; supply `:test` for other result types.
+
+**Dependencies.** Declare all the tables read by a join. SQL collection
+strings match case-insensitively. `:depends-on t` (default) observes every
+reported change on this backend. Ordinary CRUD and collection changes
+report the target collection. `fluxion.rdb:sql-execute` conservatively
+invalidates everything. For triggers, cascades or writes outside the
+normal wrappers, call `(fxdb:invalidate-queries "other_table")` in the
+same transaction. This is table-level invalidation, not SQL parsing.
+
+**Kairos.** Use `:depends-on '(:task/name :task/status)` and native
+`kairos:q` in the reader. The adapter binds the correct peer and collects
+attributes from `kairos:tx-assert` and `kairos:tx-retract` inside
+`fxdb:with-transaction`. It refreshes only after peer synchronisation.
+For a versioned reader, return the value and its basis together:
+
+```lisp
+(lambda ()
+  (let ((basis (kairos:db-basis)))
+    (values (kairos:q :select (?name) :where ((?id :task/name ?name))
+                      :in (:as-of basis))
+            basis)))
+```
+
+**Concurrent and external writers.** By default a newer refresh request
+supersedes an older in-flight read. With `:versioned t`, the second return
+value must be a nonnegative integer revision from the same snapshot.
+Only a strictly higher revision can replace the current one, even if the
+query result compared equal last time. Do not substitute a Lattice epoch
+or a row count. Other connections, processes and direct native transactions
+are not monitored. After receiving their commit notification, bind
+`fxdb:*backend*` to the local reader backend and call
+`(fxdb:invalidate-queries "tasks")`, or `(fxdb:invalidate-queries)` if
+keys are unknown. Reconcile on reconnect or by polling with
+`(fluxion.db.reactive:refresh-query open)`. There is no background poller.
+
+**Session delivery.** Construct the query when mounting a component. Capture
+the authorised filter and session explicitly, not the writing thread's
+request bindings. Use a component-owned effect to publish to its own queue:
+
+```lisp
+(fx:make-effect (list open)
+                (lambda (total)
+                  (declare (ignore total))
+                  (fx:push-component-patch session badge))
+                :owner badge)
+```
+
+The badge's `render` method reads `open`. A refresh never appends patches
+to the writer's private POST response. See the
+[two-session test](tests/test-db-reactive.lisp) for the complete pattern.
+
+**Failure and cost.** A reader must not write to the database or rely on a
+graph lock. Construct and refresh outside both kinds of transaction.
+Keep reads short: they run on the caller's thread. Matching queries are
+read separately, then successful results settle together per graph. If two
+values require exactly the same database snapshot, read them in one query.
+On `fluxion.db.reactive:projection-refresh-error`, the write already
+committed. Inspect `fluxion.db.reactive:refresh-error-cause` and retry
+the read, not the write. A failed reader retains its last value; other
+readers and registered commit hooks are still attempted.
+
 ## Kairos
 
 With Kairos visible to ASDF, load `fluxion/db-kairos` for native Datalog,

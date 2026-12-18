@@ -48,6 +48,50 @@
       (signals error (fk:with-kairos (store) (tasks)))
       (is (equal '(((?name . "ambient"))) (tasks))))))
 
+(test attribute-projection
+  (let* ((db:*backend* nil)
+         (schema (kairos:defschema (:task/name :db.type/string :db.card/one)
+                                   (:task/status :db.type/string :db.card/one)))
+         (store (fk:make-kairos-backend :memory :schema schema))
+         (reads 0))
+    (db:with-connection (store)
+      (let ((query (fluxion.db.reactive:make-reactive-query
+                    (lambda () (incf reads) (values (tasks) (kairos:db-basis)))
+                    :depends-on '(:task/name) :versioned t)))
+        (db:with-transaction () (kairos:tx-assert 1 :task/status "open"))
+        (is (= 1 reads))
+        (signals error
+          (db:with-transaction () (kairos:tx-assert 1 :task/name "wrong") (error "abort")))
+        (is (= 1 reads))
+        (db:with-transaction ()
+          (kairos:tx-assert 1 :task/name "plan")
+          (kairos:tx-assert 1 :task/status "done")
+          (is (null (fluxion.cells:cell-value query))))
+        (is (= 2 reads))
+        (is (equal '(((?name . "plan"))) (fluxion.cells:cell-value query)))
+        (db:with-transaction () (kairos:tx-retract 1 :task/name "plan"))
+        (is (= 3 reads))
+        (is (null (fluxion.cells:cell-value query)))
+        (is (= 2 (fluxion.cells:cell-version query)))))))
+
+(test projection-retry-discards-invalidations
+  (let* ((db:*backend* nil)
+         (schema (kairos:defschema (:task/name :db.type/string :db.card/one)))
+         (store (fk:make-kairos-backend :memory :schema schema))
+         (attempt 0) (reads 0) (published nil))
+    (db:with-connection (store)
+      (fluxion.db.reactive:make-reactive-query
+       (lambda () (incf reads) (tasks)) :depends-on '(:task/name))
+      (db:with-transaction ()
+        (let ((n (incf attempt)))
+          (db:after-commit (lambda () (push n published)))
+          (when (= n 1)
+            (db:invalidate-queries :task/name)
+            (invoke-restart 'kairos/transactor::retry-transaction))))
+      (is (= 2 attempt))
+      (is (equal '(2) published))
+      (is (= 1 reads)))))
+
 (test durable-reopen
   (uiop:with-temporary-file (:pathname path :stream stream)
     (close stream)

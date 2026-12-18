@@ -59,10 +59,20 @@ Use DB:WITH-TRANSACTION separately for writes and after-commit publication."
 
 (defvar *writing* nil)
 
+(defmethod db::call-with-query-context ((backend kairos-backend) function)
+  (call-with-kairos backend function))
+
 (defmethod db:%execute-transaction ((backend kairos-backend) thunk)
   (when *writing* (error "Nested Kairos transactions are not supported."))
   (with-kairos (backend)
     (let ((*writing* t))
       ;; Kairos returns the primary value. Preserve the database protocol's
       ;; multiple values through the native commit and peer synchronisation.
-      (values-list (kairos:with-transaction (multiple-value-list (funcall thunk)))))))
+      (values-list
+       (kairos:with-transaction
+         (multiple-value-prog1 (multiple-value-list (funcall thunk))
+           ;; Capture both assertions and retractions before Kairos consumes
+           ;; the attempt. Publication follows commit and peer synchronisation.
+           (when (db::active-frame backend)
+             (dolist (datom kairos/transactor:*transaction-datoms*)
+               (db::record-changes backend (list (kairos/datom:datom-a datom)))))))))))

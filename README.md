@@ -158,6 +158,7 @@ fluxion/
 | `fluxion/hunchentoot` | Web plus Hunchentoot, without Woo or libev |
 | `fluxion/client` | Parenscript browser runtime |
 | `fluxion/db` | Database abstraction layer and query DSL |
+| `fluxion/db-reactive` | Commit-driven Lattice query cells, independent of HTTP and database drivers |
 | `fluxion/db-sqlite` | SQLite backend |
 | `fluxion/db-pg` | PostgreSQL backend |
 | `fluxion/rdb` | Relational extension: joins and raw SQL |
@@ -532,6 +533,15 @@ Fluxion includes a database abstraction layer with SQLite and PostgreSQL backend
 Select `:session-persistence :automatic` to restore at startup, save after
 request dispatch and expire stale records. The default is manual. See
 the [session guide](GUIDE.md#session-persistence) for lifecycle details.
+
+### Reactive queries
+
+Load `fluxion/db-reactive` alongside your chosen driver. A query returns
+a disposable Lattice cell. Each matching commit refreshes it once, and
+equal results suppress downstream updates. Use collection names for SQL
+or attribute keywords for native Kairos transactions. Other connections
+and processes need an explicit change signal.
+See [reactive queries](GUIDE.md#reactive-queries) for a working example.
 
 ### Native temporal storage
 

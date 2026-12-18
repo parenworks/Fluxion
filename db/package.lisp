@@ -67,6 +67,7 @@
    #:iterate
    #:with-transaction
    #:after-commit
+   #:invalidate-queries
 
    ;; Convenience
    #:find-by-id

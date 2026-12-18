@@ -124,7 +124,7 @@
 
 (defsystem "fluxion/db"
   :description "Database abstraction layer with query DSL, data model, and backend protocol."
-  :depends-on ("alexandria")
+  :depends-on ("alexandria" "bordeaux-threads")
   :serial t
   :components
   ((:module "db"
@@ -135,6 +135,11 @@
      (:file "query")
      (:file "backend")
      (:file "model")))))
+
+(defsystem "fluxion/db-reactive"
+  :description "Commit-driven Lattice projections over an explicit database backend."
+  :depends-on ("fluxion/db" "fluxion/lattice")
+  :components ((:file "db/reactive")))
 
 (defsystem "fluxion/rdb"
   :description "Relational database extension with joins and raw SQL."
@@ -152,7 +157,7 @@
   :components ((:file "db/kairos")))
 
 (defsystem "fluxion/db-kairos-tests"
-  :depends-on ("fluxion/db-kairos" "fiveam")
+  :depends-on ("fluxion/db-kairos" "fluxion/db-reactive" "fiveam")
   :components ((:file "tests/test-db-kairos"))
   :perform (test-op (op system)
              (unless (uiop:symbol-call :fiveam :run! :fluxion-kairos)
@@ -296,7 +301,7 @@
   :perform (test-op (op system)
              (unless (uiop:symbol-call :fluxion.db.tests :run-db-tests)
                (error "Fluxion database regression suite failed.")))
-  :depends-on ("fluxion/db" "fluxion/rdb" "fluxion/db-sqlite"
+  :depends-on ("fluxion/db" "fluxion/db-reactive" "fluxion/rdb" "fluxion/db-sqlite"
                "fluxion/session-db" "fluxion/user" "fluxion/auth"
                "fluxion/ban" "fluxion/rate"
                "fluxion/cache" "fluxion/profile" "fluxion/mail"
@@ -312,6 +317,7 @@
     ((:file "test-db-package")
      (:file "test-db-query")
      (:file "test-db-contract")
+     (:file "test-db-reactive")
      (:file "test-db-model")
      (:file "test-rdb")
      (:file "test-session-store")

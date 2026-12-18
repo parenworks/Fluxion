@@ -313,6 +313,27 @@
 ;;; Data model tests against PostgreSQL
 ;;; -------------------------------------------------------
 
+(test pg-projection-contract
+  (with-pg-test-db (projection-contract)))
+
+(test pg-projection-savepoint
+  (with-pg-test-db
+    (create-test-collection)
+    (let* ((reads 0)
+           (query (rq:make-reactive-query (lambda () (incf reads) (item-count)))))
+      (signals error
+        (db:with-transaction ()
+          (db:with-transaction () (db:insert "test_items" '(("name" . "aborted"))))
+          (error "Abort outer")))
+      (is (= 1 reads))
+      (db:with-transaction ()
+        (db:with-transaction () (db:insert "test_items" '(("name" . "committed"))))
+        (is (= 1 reads))
+        (db:invalidate-queries "test_items"))
+      (is (= 2 reads))
+      (is (= 1 (cells:cell-value query)))
+      (cells:dispose query))))
+
 (test pg-publication-requires-outer-commit
   (with-pg-test-db
     (create-test-collection)

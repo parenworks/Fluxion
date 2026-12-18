@@ -31,7 +31,10 @@ needs a local-first design beyond the current server-owned model.
 Today the [[file:examples/counter.lisp][counter]] demonstrates local state and live patches. [[file:GUIDE.md][The guide]]
 describes transactions and storage. The clock now uses a component-owned
 effect. Opted-in components can recover missed state after a disconnect.
-Automatic projection invalidation and causal tracing are still proposed.
+The optional =fluxion/db-reactive= system refreshes declared projections
+after local commits. [[file:tests/test-db-reactive.lisp][The session example]] ties a badge to a query and
+an owned effect. Other writers need an explicit signal. Causal tracing
+is still proposed.
 A database commit does not guarantee delivery to a tab.
 
 * Release exercises

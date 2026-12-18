@@ -6,7 +6,7 @@
 ;;;;
 ;;;; Usage:
 ;;;;   (ql:quickload '(:fluxion :fluxion/client
-;;;;                   :fluxion/db-sqlite :fluxion/db-kairos :fluxion/rdb
+;;;;                   :fluxion/db-sqlite :fluxion/db-kairos :fluxion/db-reactive :fluxion/rdb
 ;;;;                   :fluxion/session-db :fluxion/user :fluxion/auth
 ;;;;                   :fluxion/ban :fluxion/rate :fluxion/cache :fluxion/mail
 ;;;;                   :fluxion/profile :fluxion/log :fluxion/config :fluxion/api
@@ -30,7 +30,7 @@
     "FLUXION.VALIDATION" "FLUXION.HOOKS" "FLUXION.LOG" "FLUXION.CONFIG" "FLUXION.API"
     "FLUXION.CLIENT" "FLUXION"
     "FLUXION.DB" "FLUXION.DB.QUERY" "FLUXION.DB.MODEL"
-    "FLUXION.DB.KAIROS" "FLUXION.RDB" "FLUXION.SESSION.DB"
+    "FLUXION.DB.REACTIVE" "FLUXION.DB.KAIROS" "FLUXION.RDB" "FLUXION.SESSION.DB"
     "FLUXION.USER" "FLUXION.AUTH"
     "FLUXION.BAN" "FLUXION.RATE"
     "FLUXION.CACHE" "FLUXION.MAIL" "FLUXION.PROFILE"
@@ -54,6 +54,7 @@
     ("FLUXION.DB" . "Database - backend protocol, connection management, collection CRUD, query DSL")
     ("FLUXION.DB.QUERY" . "Query DSL - s-expression query compiler, SQL generation helpers")
     ("FLUXION.DB.MODEL" . "Data Model - record objects with field access, model-level CRUD")
+    ("FLUXION.DB.REACTIVE" . "Reactive queries - commit-driven Lattice projections")
     ("FLUXION.DB.KAIROS" . "Kairos - native temporal reads and transaction integration")
     ("FLUXION.RDB" . "Relational Extension - joins between collections, raw SQL queries")
     ("FLUXION.SESSION.DB" . "Session Persistence - database-backed session store")

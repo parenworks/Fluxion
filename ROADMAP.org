@@ -70,9 +70,10 @@ under review. Output-drain notification is a separate concern.
 changes. Checked against reference graphs and the discovery-order
 benchmark. Demand-driven pull remains a separate experiment.
 
-** TODO Reactive database queries and projection invalidation
-Invalidate affected projections after commit, not on rollback. Define how
-to observe changes from another writer and avoid publishing stale results.
+** DONE Reactive database queries and projection invalidation
+[[file:db/reactive.lisp][Query cells]] refresh after matching local commits. SQLite and PostgreSQL
+use collection keys; Kairos uses attributes. External writers need
+explicit invalidation. [[file:tests/test-db-reactive.lisp][Tests]] cover stale reads, disposal and delivery.
 
 ** TODO Advanced constraint networks and convergence policies
 Specify conflict handling, tolerances and failure behaviour for cycles.
