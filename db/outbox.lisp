@@ -111,6 +111,7 @@ Return :DELIVERED, :SUPERSEDED or NIL when nothing is ready."
   (check-type lease-seconds (integer 1 *))
   (check-type retry-seconds (integer 0 *))
   (let* ((backend (db:current-backend))
+         (db:*backend* backend)
          (name (copy-seq stream))
          ;; Acquire the connection before starting the lease clock. Do not
          ;; spend the lease waiting behind a transaction on this handle.

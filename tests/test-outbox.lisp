@@ -54,6 +54,34 @@
 (test sqlite-outbox-contract
   (with-test-db (outbox-contract)))
 
+(test sqlite-outbox-pins-backend-across-default-change
+  ;; Start without a thread-local binding, as an application using CONNECT
+  ;; at startup would. Restore the process default even on a failed check.
+  (let ((previous db:*backend*)
+        (a (fluxion.db.sqlite:make-sqlite-backend))
+        (b (fluxion.db.sqlite:make-sqlite-backend)))
+    (unwind-protect
+         (progn
+           (db:connect a)
+           (create-test-collection)
+           (outbox:install)
+           (catch 'rollback
+             (db:with-transaction ()
+               (outbox:enqueue "tasks" "1" "created" "message")
+               (bt:join-thread
+                (bt:make-thread (lambda () (db:connect b) (create-test-collection))))
+               (is (eq a (db:current-backend)))
+               (db:insert "test_items" '(("name" . "rolled back")))
+               (throw 'rollback nil)))
+           (let ((db:*backend* a))
+             (is (zerop (item-count)))
+             (is (zerop (outbox:pending-count "tasks"))))
+           (let ((db:*backend* b))
+             (is (zerop (item-count)))))
+      (db:disconnect b)
+      (db:disconnect a)
+      (setf db:*backend* previous))))
+
 (defun outbox-concurrent-delivery ()
   (outbox:install)
   (db:with-transaction ()

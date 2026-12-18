@@ -307,6 +307,9 @@ the backend lock. Errors propagate after commit; delivery is not durable."
 
 (defun call-with-transaction (thunk)
   (let* ((backend (%ensure-connected))
+         ;; CONNECT on another thread can replace the global default. Keep
+         ;; the body and its commit hooks on the handle we actually locked.
+         (*backend* backend)
          (frame (make-commit-frame :backend backend)))
     (multiple-value-prog1
         (let ((*commit-frame* frame))
