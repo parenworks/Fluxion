@@ -186,6 +186,7 @@
    #:app-uptime-seconds
    #:app-session-count
    #:app-sse-connection-count
+   #:app-capacity
    #:health-response
    #:log-request
    #:format-log-timestamp

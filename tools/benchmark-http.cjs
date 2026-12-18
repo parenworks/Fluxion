@@ -185,13 +185,17 @@ function checkBoard(user, patch) {
   assert.equal(patch.fragment, `<div id="board">${user.id}:${user.board}</div>`);
 }
 
-async function openStream(user, hist, start) {
-  const res = await new Promise((resolve, reject) => {
+function streamRequest(user) {
+  return new Promise((resolve, reject) => {
     const req = http.get({...endpoint, agent: false, headers: {cookie: user.cookie},
       path: `/sse?sync=1&since=${user.cursor}`}, resolve);
     req.setTimeout(15000, () => req.destroy(new Error('SSE read timeout')));
     req.on('error', reject);
   });
+}
+
+async function openStream(user, hist, start) {
+  const res = await streamRequest(user);
   assert.equal(res.statusCode, 200);
   user.stream = res;
   user.events = blocks(res);
@@ -201,6 +205,36 @@ async function openStream(user, hist, start) {
   checkBoard(user, sync.patches[0]);
   user.cursor = sync.revision;
   record(hist, start);
+}
+
+async function health() {
+  const response = await request({agent: false}, '/health');
+  const state = JSON.parse(response.body);
+  assert.equal(state.status, 'ok');
+  return state;
+}
+
+async function checkAdmission(users, workers) {
+  const state = await health();
+  assert.equal(state.sse_limit, users.length);
+  assert.equal(state.sse_admitted, users.length);
+  assert.equal(state.sse_available, 0);
+  const extra = await join(createHistogram());
+  const denied = await streamRequest(extra);
+  assert.equal(denied.statusCode, 503);
+  assert.equal(denied.headers['retry-after'], '1');
+  let reason = '';
+  for await (const chunk of denied) reason += chunk;
+  assert.equal(reason, 'Fluxion stream capacity reached');
+  // Use the same worker and counter history as in the timed action windows.
+  const actions = await drive(workers, true, now() + 300, 1);
+  assert(actions.count > 0);
+  const full = await health();
+  assert.equal(full.sse_rejected, state.sse_rejected + 1);
+  assert.equal(full.sse_peak, users.length);
+  assert.equal(full.sse_admitted, users.length);
+  log('admission', {status: denied.statusCode, actions: actions.count,
+    admitted: full.sse_admitted, rejected: full.sse_rejected, available: full.sse_available});
 }
 
 async function publish(users, hist) {
@@ -264,6 +298,7 @@ async function streams(users, workers, baseline) {
     await Promise.all(users.map(u => openStream(u, sync, begin)));
     const result = summary(sync, now() - begin);
     await publish(users, createHistogram());
+    assert.equal((await health()).sse_admitted, users.length);
     log('reconnect', {wave, ...result, ...resources(await sample())});
   }
   if (users.length === Math.max(...levels)) {
@@ -271,6 +306,8 @@ async function streams(users, workers, baseline) {
       await traffic(users, Math.min(10, soak - t) * 1000, 'sustained', workers, t);
     }
   }
+  // The refusal probe creates one extra session, so keep it out of timed waves.
+  if (users.length === Number(process.env.FX_MAX_STREAMS)) await checkAdmission(users, workers);
   const end = now();
   for (const u of users) u.stream.destroy();
   await drive(workers, false, 0);
@@ -281,6 +318,9 @@ async function streams(users, workers, baseline) {
     assert(now() - end < 16000, 'streams or workers did not drain');
   } while (after.streams || after.writers || after.threads > baseline.threads || after.fds > baseline.fds);
   const drainMs = round(now() - end);
+  const drained = await health();
+  assert.equal(drained.sse_admitted, 0);
+  if ('sse_limit' in drained) assert.equal(drained.sse_available, drained.sse_limit);
   await control('reap');
   const reaped = await sample('collect');
   assert.equal(reaped.sessions, 0);
@@ -293,10 +333,11 @@ async function run() {
   lines = createInterface({input: child.stdout})[Symbol.asyncIterator]();
   await control(null);
   // Clack's listener can still be starting when START returns.
+  let capacity;
   for (;;) {
     try {
-      const health = await request({agent: false}, '/health');
-      assert.equal(JSON.parse(health.body).status, 'ok');
+      const {sse_limit, listen_backlog, max_thread_count, max_accept_count} = await health();
+      capacity = {sse_limit, listen_backlog, max_thread_count, max_accept_count};
       break;
     } catch (error) {
       if (error.code !== 'ECONNREFUSED' || now() - started > 90000) throw error;
@@ -304,7 +345,7 @@ async function run() {
     }
   }
   const ready = await sample('collect');
-  log('ready', {startupMs: round(now() - started), ...resources(ready), levels, seconds, waves, soak, drivers,
+  log('ready', {startupMs: round(now() - started), ...resources(ready), levels, seconds, waves, soak, drivers, capacity,
     cpu: os.cpus()[0].model, linux: os.release(), node: process.version});
   for (const n of levels) {
     const empty = await sample('collect');

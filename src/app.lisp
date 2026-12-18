@@ -49,6 +49,11 @@
    (session-lock :initform (bt:make-lock "fluxion-session-lock")
                  :accessor app-session-lock)
    (session-generation :initform (gensym) :accessor app-session-generation)
+   (stream-budget :initarg :stream-budget :initform (make-stream-budget)
+                  :reader app-stream-budget)
+   (listen-backlog :initarg :listen-backlog :initform nil :reader app-listen-backlog)
+   (max-thread-count :initarg :max-thread-count :initform nil :reader app-max-thread-count)
+   (max-accept-count :initarg :max-accept-count :initform nil :reader app-max-accept-count)
    (graph :initform (current-graph) :reader app-graph)
    (reactive-scope :initarg :reactive-scope :initform :shared
                    :reader app-reactive-scope)
@@ -111,7 +116,26 @@
             (string-downcase (symbol-name (app-server app)))
             (hash-table-count (app-sessions app)))))
 
+(defun validate-capacity (server backlog threads accepts streams)
+  (check-type backlog (or null (integer 1 *)))
+  (check-type threads (or null (integer 1 *)))
+  (check-type accepts (or null (integer 1 *)))
+  (check-type streams (or null (integer 0 *)))
+  (when (and backlog (eq server :woo) (> backlog 128))
+    (error "Woo supports :LISTEN-BACKLOG up to 128."))
+  (when (or threads accepts)
+    (unless (eq server :hunchentoot)
+      (error ":MAX-THREAD-COUNT and :MAX-ACCEPT-COUNT require Hunchentoot."))
+    (unless (and threads accepts (< threads accepts))
+      (error "Supply both worker limits, with :MAX-ACCEPT-COUNT > :MAX-THREAD-COUNT.")))
+  (when (and streams (eq server :hunchentoot))
+    (let ((workers (or threads (hunchentoot:taskmaster-max-thread-count
+                                (make-instance 'hunchentoot:one-thread-per-connection-taskmaster)))))
+      (when (and workers (>= streams workers))
+        (error ":MAX-STREAMS must leave room for actions in ~D Hunchentoot threads." workers)))))
+
 (defun make-fluxion-app (&key (port 5000) static-dir (session-ttl 3600)
+                             max-streams listen-backlog max-thread-count max-accept-count
                              (reactive-scope :shared)
                              (parameter-keys :keyword)
                              (session-store (make-instance 'memory-session-store))
@@ -120,6 +144,11 @@
   "Create a new Fluxion application instance.
 SERVER is the Clack backend: :woo (default) or :hunchentoot.
 Woo uses libev for async I/O. Install libev-dev to use it.
+MAX-STREAMS caps admitted SSE queues per app (NIL unlimited, 0 disabled).
+LISTEN-BACKLOG is the requested TCP listen backlog (Woo: 1 to 128).
+MAX-THREAD-COUNT and MAX-ACCEPT-COUNT are paired Hunchentoot limits.
+Keep MAX-STREAMS below the worker count and the accept count above it.
+Omitted transport limits preserve backend defaults.
 REQUEST-LOG: when non-nil (default T), logs every request.
 REACTIVE-SCOPE: :SHARED uses the application's creation graph (default).
 :SESSION selects a fresh graph per session, including restored sessions.
@@ -127,12 +156,17 @@ PARAMETER-KEYS: :KEYWORD for legacy actions, :STRING for literal JSON keys.
 SESSION-PERSISTENCE :AUTOMATIC restores SESSION-STORE at startup, saves
 after request dispatch and collects expired records. Default :MANUAL.
 Middleware is added after creation via ADD-MIDDLEWARE."
+  (validate-capacity server listen-backlog max-thread-count max-accept-count max-streams)
   (check-type reactive-scope (member :shared :session))
   (check-type parameter-keys (member :keyword :string))
   (check-type session-persistence (member :manual :automatic))
   (when (and (eq session-persistence :automatic) (typep session-store 'memory-session-store))
     (error "Automatic persistence requires a persistent session store."))
   (make-instance 'fluxion-app :port port :static-dir static-dir
+                              :stream-budget (make-stream-budget :limit max-streams)
+                              :listen-backlog listen-backlog
+                              :max-thread-count max-thread-count
+                              :max-accept-count max-accept-count
                               :reactive-scope reactive-scope
                               :parameter-keys parameter-keys
                               :session-store session-store
@@ -341,6 +375,22 @@ Ensures per-session component instances are created from factories."
                (app-sessions app)))
     count))
 
+(defun app-capacity (app)
+  "Return an alist of configured transport limits and live SSE admission counters.
+Missing limits use backend defaults. Counts are per app, not per process."
+  (let ((budget (app-stream-budget app)))
+    (bt:with-lock-held ((stream-budget-lock budget))
+      (let ((limit (stream-budget-limit budget))
+            (used (stream-budget-used budget)))
+        `((:sse_admitted . ,used)
+          (:sse_peak . ,(stream-budget-peak budget))
+          (:sse_rejected . ,(stream-budget-rejected budget))
+          ,@(when limit `((:sse_limit . ,limit) (:sse_available . ,(- limit used))))
+          ,@(when (app-listen-backlog app) `((:listen_backlog . ,(app-listen-backlog app))))
+          ,@(when (app-max-thread-count app)
+              `((:max_thread_count . ,(app-max-thread-count app))
+                (:max_accept_count . ,(app-max-accept-count app)))))))))
+
 (defun health-response (app)
   "Return a JSON health check response."
   (let ((uptime (app-uptime-seconds app)))
@@ -357,5 +407,6 @@ Ensures per-session component instances are created from factories."
                                              (mod uptime 60)))
                    (:sessions . ,(app-session-count app))
                    (:sse_connections . ,(app-sse-connection-count app))
+                   ,@(app-capacity app)
                    (:server . ,(string-downcase (symbol-name (app-server app))))
                    (:port . ,(app-port app))))))))

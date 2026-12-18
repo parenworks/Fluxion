@@ -77,18 +77,23 @@
 ;;; Session event queue
 ;;; -------------------------------------------------------
 
-(defun ensure-event-queue (session)
-  "Return the session's event queue, creating it if needed.
-Closes any existing queue first so that the previous SSE loop
-terminates cleanly and does not steal events from the new connection."
+(defun install-event-queue (session budget)
   (bt:with-lock-held ((session-stream-lock session))
     (when (session-closed-p session)
       (error "Cannot reopen a discarded Fluxion session."))
-    (let ((old (session-event-queue session)))
-      (when old (close-event-queue old)))
-    (let ((revision (session-stream-revision session)))
-      (values (setf (session-event-queue session) (make-event-queue :revision revision))
-              revision))))
+    (let* ((old (session-event-queue session))
+           (revision (session-stream-revision session))
+           (queue (make-event-queue :revision revision))
+           (transfer (and old (retire-event-queue old budget))))
+      (when (or transfer (not budget) (reserve-stream budget))
+        (setf (eq-budget queue) budget
+              (session-event-queue session) queue)
+        (values queue revision)))))
+
+(defun ensure-event-queue (session)
+  "Return a fresh manual event queue, closing the previous one.
+Only HTTP streams reserve application capacity."
+  (install-event-queue session nil))
 
 (defun unmount-session (session)
   "Close the stream and dispose mounted components outside the registry lock."

@@ -226,14 +226,23 @@ Returns a Clack response or NIL if the path is not an action route."
        (when cursor
          (funcall send (stream-control "fluxion-cursor" `(("revision" . ,revision)))))))))
 
-(defun stream-response (app session env cursor)
-  (multiple-value-bind (queue revision) (ensure-event-queue session)
+(defmacro with-stream-handoff ((queue) &body body)
+  ;; Setup can unwind before Clack invokes its responder, or before Woo
+  ;; starts its writer. Only a successful handoff transfers cleanup.
+  (let ((done (gensym)))
+    `(let ((,done nil))
+       (unwind-protect
+            (multiple-value-prog1 (progn ,@body) (setf ,done t))
+         (unless ,done (close-event-queue ,queue))))))
+
+(defun stream-response (app session env cursor queue revision)
     ;; Install the queue before rendering so concurrent updates follow the snapshot.
     (maphash (lambda (id c)
                (declare (ignore id))
                (ignore-errors (component-connected c session)))
              (session-components session))
     (lambda (responder)
+      (with-stream-handoff (queue)
       (let ((writer (funcall responder
                              '(200 (:content-type "text/event-stream"
                                     :cache-control "no-store"
@@ -244,7 +253,7 @@ Returns a Clack response or NIL if the path is not an action route."
                  (unwind-protect
                       (handler-case
                           (progn
-                            (when cursor
+                            (when (and cursor (not (eq-closed-p queue)))
                               (funcall send
                                        (stream-snapshot
                                         app session revision
@@ -271,14 +280,25 @@ Returns a Clack response or NIL if the path is not an action route."
 
 (defun open-session-stream (app env)
   (let* ((cursor (stream-cursor env))
-         (session (get-or-create-session app env :existing-only cursor))
+         (existing (get-or-create-session app env :existing-only t))
+         (session (or existing (unless cursor
+                                 (make-instance 'session :id (generate-session-id)))))
          (*current-session* session))
-    (if session
-        (with-graph ((session-graph session))
-          (prog1 (stream-response app session env cursor)
-            (save-request-session app session)))
+    (unless session
+      (return-from open-session-stream
         (list 200 '(:content-type "text/event-stream" :cache-control "no-store")
-              (list (stream-control "fluxion-expired" '(("reason" . "expired"))))))))
+              (list (stream-control "fluxion-expired" '(("reason" . "expired")))))))
+    (multiple-value-bind (queue revision) (install-event-queue session (app-stream-budget app))
+      (unless queue
+        (return-from open-session-stream
+          '(503 (:content-type "text/plain" :cache-control "no-store" :retry-after "1"
+                 :connection "close")
+            ("Fluxion stream capacity reached"))))
+      (with-stream-handoff (queue)
+        (unless existing (mount-session app session))
+        (with-graph ((session-graph session))
+          (prog1 (stream-response app session env cursor queue revision)
+            (save-request-session app session)))))))
 
 (defun revisioned-response (session response)
   ;; POST and EventSource travel on independent connections. A snapshot
@@ -324,7 +344,7 @@ HTML page response."
            (finish-request (serve-favicon app)))
 
           ((and (eq method :get) (string= path "/sse"))
-           (open-session-stream app env))
+           (finish-request (open-session-stream app env)))
 
           ;; Everything else needs a session
           (t
@@ -401,6 +421,19 @@ HTML page response."
           (funcall handler env))
         handler)))
 
+(defun transport-options (app)
+  (let ((backlog (app-listen-backlog app))
+        (threads (app-max-thread-count app)))
+    (case (app-server app)
+      (:hunchentoot
+       (append (if backlog
+                   (list :server :fluxion-hunchentoot :use-thread nil :listen-backlog backlog)
+                   (list :server :hunchentoot))
+               (when threads
+                 (list :max-thread-count threads :max-accept-count (app-max-accept-count app)))))
+      (:woo (list* :server :woo (when backlog (list :backlog backlog))))
+      (otherwise (list :server (app-server app))))))
+
 (defgeneric start (app page-handler &key)
   (:documentation "Start the Fluxion application server. FLUXION-APP accepts
 :PORT and :SERVER overrides, :ADDRESS (default 127.0.0.1) and :DEBUG (default T)."))
@@ -409,6 +442,9 @@ HTML page response."
                                                       (server nil server-supplied-p)
                                                       (address "127.0.0.1")
                                                       (debug t))
+  (validate-capacity (if server-supplied-p server (app-server app))
+                     (app-listen-backlog app) (app-max-thread-count app)
+                     (app-max-accept-count app) (stream-budget-limit (app-stream-budget app)))
   (when port-supplied-p
     (setf (app-port app) port))
   (when server-supplied-p
@@ -422,11 +458,8 @@ HTML page response."
     (when (eq (app-server app) :hunchentoot)
       (setf clack-app (wrap-hunchentoot-transport clack-app)))
     (setf (app-handler app)
-          (clack:clackup clack-app
-                         :port (app-port app)
-                         :server (app-server app)
-                         :address address
-                         :debug debug))
+          (apply #'clack:clackup clack-app :port (app-port app)
+                 :address address :debug debug (transport-options app)))
     (start-session-reaper app)
     app))
 

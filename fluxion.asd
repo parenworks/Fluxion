@@ -56,6 +56,7 @@
      (:file "middleware")
      (:file "router")
      (:file "reaper")
+     (:file "hunchentoot-transport")
      (:file "woo-stream")
      (:file "handler")))))
 

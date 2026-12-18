@@ -188,6 +188,79 @@ Each call creates a fresh queue, closing the previous one for SSE reconnect safe
         (is (equal '(:a :b :c) events))))))
 
 ;;; -------------------------------------------------------
+;;; Capacity and admission
+;;; -------------------------------------------------------
+
+(test transport-settings-reject-impossible-combinations
+  (signals error (fx:make-fluxion-app :max-streams -1))
+  (signals error (fx:make-fluxion-app :listen-backlog 0))
+  (signals error (fx:make-fluxion-app :server :woo :listen-backlog 129))
+  (signals error (fx:make-fluxion-app :server :woo :max-thread-count 8 :max-accept-count 9))
+  (signals error (fx:make-fluxion-app :server :hunchentoot :max-thread-count 8))
+  (signals error (fx:make-fluxion-app :server :hunchentoot :max-thread-count 8 :max-accept-count 8))
+  (signals error (fx:make-fluxion-app :server :hunchentoot :max-thread-count 8
+                                      :max-accept-count 9 :max-streams 8))
+  (let ((app (fx:make-fluxion-app :server :hunchentoot :listen-backlog 512)))
+    (signals error (fx:start app nil :server :woo))
+    (is (eq :hunchentoot (fluxion.server:app-server app)))
+    (is (null (fx:app-handler app)))))
+
+(test stream-capacity-transfers-and-releases-on-failure
+  (let* ((app (fx:make-fluxion-app :server :hunchentoot :max-streams 1 :request-log nil))
+         (handler (fluxion.server::make-clack-app app nil))
+         (session (fluxion.server::get-or-create-session app nil))
+         (env (list :path-info "/sse" :query-string "sync=1"
+                    :http-cookie (format nil "fluxion-sid=~A" (fluxion.server:session-id session)))))
+    (flet ((metric (key) (cdr (assoc key (fluxion.server:app-capacity app)))))
+      (is (functionp (funcall handler env)))
+      (let* ((old (fluxion.server:session-event-queue session))
+             (next (funcall handler env))
+             (current (fluxion.server:session-event-queue session)))
+        (is (functionp next))
+        (is (fluxion.server:eq-closed-p old))
+        (fluxion.server:close-event-queue old)
+        (is (= 1 (metric :sse_admitted)))
+        (is (zerop (metric :sse_available)))
+        ;; A missing identity takes the expiry path even when at capacity.
+        (is (= 200 (first (funcall handler '(:path-info "/sse" :query-string "sync=1")))))
+        (is (= 503 (first (funcall handler '(:path-info "/sse")))))
+        (is (= 1 (fluxion.server:app-session-count app)))
+        (is (= 1 (metric :sse_rejected)))
+        (signals error (funcall next (lambda (headers) (declare (ignore headers)) (error "writer failed"))))
+        (is (fluxion.server:eq-closed-p current))
+        (is (= 1 (metric :sse_available)))
+        (is (functionp (funcall handler env)))
+        (fx:stop app)
+        (is (zerop (metric :sse_admitted)))))))
+
+(test stream-capacity-failed-mount
+  (let* ((app (fx:make-fluxion-app :max-streams 1))
+         (handler (fluxion.server::make-clack-app app nil)))
+    (fx:register-component-factory app "failed" (lambda () (error "failed factory")))
+    (signals error (funcall handler '(:path-info "/sse")))
+    (is (= 1 (cdr (assoc :sse_available (fluxion.server:app-capacity app)))))
+    (is (zerop (fluxion.server:app-session-count app)))))
+
+(test stream-capacity-concurrent-admission
+  (let* ((app (fx:make-fluxion-app :max-streams 4 :request-log nil))
+         (handler (fluxion.server::make-clack-app app nil))
+         (start (bt:make-semaphore))
+         (threads
+           (loop repeat 24 collect
+             (bt:make-thread (lambda ()
+                               (bt:wait-on-semaphore start)
+                               (funcall handler '(:path-info "/sse")))))))
+    (bt:signal-semaphore start :count (length threads))
+    (let ((responses (mapcar #'bt:join-thread threads)))
+      (is (= 4 (count-if #'functionp responses)))
+      (is (= 20 (count-if (lambda (r) (and (listp r) (eql 503 (first r)))) responses))))
+    (is (= 4 (fluxion.server:app-session-count app)))
+    (is (= 4 (cdr (assoc :sse_peak (fluxion.server:app-capacity app)))))
+    (is (= 20 (cdr (assoc :sse_rejected (fluxion.server:app-capacity app)))))
+    (fx:stop app)
+    (is (= 4 (cdr (assoc :sse_available (fluxion.server:app-capacity app)))))))
+
+;;; -------------------------------------------------------
 ;;; Stream reconciliation
 ;;; -------------------------------------------------------
 

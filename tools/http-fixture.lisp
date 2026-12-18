@@ -66,9 +66,17 @@
           (count "fluxion-sse-writer" (bt:all-threads) :test #'equal :key #'bt:thread-name))
   (finish-output))
 
+(defun configured-limit (name)
+  (let ((text (uiop:getenv name)))
+    (when text (parse-integer text))))
+
 (let* ((server (find (uiop:getenv "FX_SERVER") '(:woo :hunchentoot) :test #'string-equal))
        (scope (find (uiop:getenv "FX_SCOPE") '(:shared :session) :test #'string-equal))
-       (app (make-fluxion-app :port 24002 :server server :reactive-scope scope :request-log nil)))
+       (app (make-fluxion-app :port 24002 :server server :reactive-scope scope :request-log nil
+                              :max-streams (configured-limit "FX_MAX_STREAMS")
+                              :listen-backlog (configured-limit "FX_BACKLOG")
+                              :max-thread-count (configured-limit "FX_THREADS")
+                              :max-accept-count (configured-limit "FX_ACCEPTS"))))
   (register-component-factory app "meter" #'make-meter)
   (register-component-factory app "board" (lambda () (make-instance 'board)) :recover t)
   (unwind-protect

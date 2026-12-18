@@ -10,8 +10,26 @@
 (defgeneric eq-closed-p (queue)
   (:documentation "Whether the event queue has been closed."))
 
+(defstruct stream-budget
+  limit
+  (lock (bt:make-lock "fluxion-stream-budget"))
+  (used 0)
+  (peak 0)
+  (rejected 0))
+
+(defun reserve-stream (budget)
+  (bt:with-lock-held ((stream-budget-lock budget))
+    (let ((limit (stream-budget-limit budget)))
+      (if (and limit (>= (stream-budget-used budget) limit))
+          (progn (incf (stream-budget-rejected budget)) nil)
+          (progn
+            (incf (stream-budget-used budget))
+            (alexandria:maxf (stream-budget-peak budget) (stream-budget-used budget))
+            t)))))
+
 (defclass event-queue ()
-  ((head    :initform nil
+  ((budget :initform nil :accessor eq-budget)
+   (head    :initform nil
             :accessor eq-events
             :documentation "Head of the singly-linked event list.")
    (tail    :initform nil
@@ -83,8 +101,20 @@ Returns events, the batch's final revision and whether any events were dropped."
       (setf (eq-tail queue) nil)
       (setf (eq-count queue) 0))))
 
-(defun close-event-queue (queue)
-  "Mark QUEUE as closed and wake any waiting reader."
+(defun retire-event-queue (queue &optional successor-budget)
+  ;; Lock order: session stream, queue, budget. Transfer a live slot directly
+  ;; on reconnect so a late writer cleanup cannot release the new stream.
   (bt:with-lock-held ((eq-lock queue))
-    (setf (eq-closed-p queue) t)
-    (bt:condition-notify (eq-condvar queue))))
+    (let* ((budget (eq-budget queue))
+           (transfer (and budget (eq budget successor-budget))))
+      (when (and budget (not transfer))
+        (bt:with-lock-held ((stream-budget-lock budget))
+          (decf (stream-budget-used budget))))
+      (setf (eq-budget queue) nil
+            (eq-closed-p queue) t)
+      (bt:condition-notify (eq-condvar queue))
+      transfer)))
+
+(defun close-event-queue (queue)
+  "Close QUEUE, release its admission slot once and wake any waiting reader."
+  (retire-event-queue queue))
