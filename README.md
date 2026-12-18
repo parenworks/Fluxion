@@ -23,6 +23,12 @@ Beyond the reactive UI, Fluxion provides the full application stack as modular A
 
 ## Quick Start
 
+With Linux, SBCL and Quicklisp installed, run `cd starter && ./app dev`
+and open `http://127.0.0.1:5000/`. For two browsers and durable tasks,
+stop the tally and run `./app dev board` with SQLite available.
+[Fieldnotes](starter/README.md) includes a copyable ASDF application,
+development commands, a standalone executable and packaging instructions.
+
 Read the [architecture](ARCHITECTURE.org) and [Lattice semantics](LATTICE.org)
 for the framework boundaries, behavioural guarantees and design trade-offs.
 The [development roadmap](ROADMAP.org) tracks completed and upcoming work.
@@ -99,6 +105,27 @@ opt-in. For the browser check, make `playwright-core` resolvable by Node
 (e.g. via `NODE_PATH`), and set `CHROMIUM` if not `/usr/bin/chromium`.
 The scripts also accept a custom non-interactive SBCL invocation as arguments.
 See the [test matrix](ARCHITECTURE.org#compatibility-and-release-gates).
+
+### Local release check
+
+Run at the repository root. `tools/package-source` archives the selected
+commit (default `HEAD`), not uncommitted edits. Use a destination outside
+the checkout. No tag, upload or installation is performed.
+
+```bash
+archive=$(tools/package-source /tmp/fluxion-releases)
+FX_DEPS=/path/to/asdf-dependency-sources tools/test-distribution "$archive"
+```
+
+The check requires the browser prerequisites above and an offline tree
+of Lisp dependencies, not another Fluxion installation. It checks the
+source checksum, copies the starter to a separate path, builds both
+applications with a fresh HOME and compiler cache, verifies and extracts
+their packages, and runs Chromium against development and source-free
+packaged processes. The packaged sandbox assumes Linux x86-64 with
+merged `/usr` libraries. This checks an offline ASDF installation, not
+a network download or a cross-platform build. Also run the framework,
+database and downstream checks before publishing.
 
 ## Architecture
 

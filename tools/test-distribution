@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# An explicit offline dependency directory, not the user's Quicklisp setup.
+set -euo pipefail
+archive=$(realpath "${1:?Usage: FX_DEPS=/path/to/asdf-sources tools/test-distribution ARCHIVE}")
+deps=$(realpath "${FX_DEPS:?Set FX_DEPS to a directory of installed ASDF dependency sources}")
+(cd "$(dirname "$archive")" && sha256sum -c "$(basename "$archive").sha256")
+exec bwrap --die-with-parent --unshare-net --ro-bind / / --dev /dev --proc /proc \
+  --tmpfs /tmp --ro-bind "$archive" /tmp/release.tgz --ro-bind "$deps" /tmp/deps \
+  --setenv XDG_CONFIG_HOME /tmp/config --setenv HOME /tmp bash -seu <<'SCRIPT'
+mkdir /tmp/src /tmp/install /tmp/data
+tar -xzf /tmp/release.tgz -C /tmp/src --strip-components=1
+cp -R /tmp/src/starter "/tmp/my app"
+cd "/tmp/my app"
+export FLUXION_ROOT=/tmp/src CL_SOURCE_REGISTRY=/tmp/deps//: XDG_CACHE_HOME=/tmp/cache
+unset QUICKLISP_SETUP SBCL
+for app in tally board; do
+  ./app package "$app"
+  (cd dist && sha256sum -c "$app.tar.gz.sha256" && tar -xzf "$app.tar.gz" -C /tmp/install)
+done
+node /tmp/src/tools/distribution.cjs
+SCRIPT

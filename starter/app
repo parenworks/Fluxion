@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")"
+case "${1:-}:${2:-tally}" in
+  dev:tally|dev:board|build:tally|build:board|package:tally|package:board) ;;
+  *) echo "Usage: ./app dev|build|package [tally|board]" >&2; exit 2 ;;
+esac
+export FIELDNOTES_APP="${2:-tally}"
+if [[ -z ${FLUXION_ROOT:-} && -f ../fluxion.asd ]]; then export FLUXION_ROOT="$(cd .. && pwd)"; fi
+sbcl=("${SBCL:-sbcl}" --noinform --no-sysinit --no-userinit --non-interactive)
+setup=${QUICKLISP_SETUP:-"$HOME/quicklisp/setup.lisp"}
+if [[ -f $setup ]]; then sbcl+=(--load "$setup"); fi
+sbcl+=(--eval '(require :asdf)' --load build.lisp)
+out="dist/$FIELDNOTES_APP"
+mkdir -p "$out/static"
+cp site.css "$out/static/"
+"${sbcl[@]}" --eval '(assets)'
+if [[ $1 == dev ]]; then exec "${sbcl[@]}" --eval '(launch nil)'; fi
+"${sbcl[@]}" --eval '(launch t)'
+if [[ $1 == package ]]; then
+  cp LICENSE "$out/"
+  cd dist
+  tar -czf "$FIELDNOTES_APP.tar.gz" "$FIELDNOTES_APP"/{server,static/fluxion.js,static/site.css,LICENSE}
+  sha256sum "$FIELDNOTES_APP.tar.gz" > "$FIELDNOTES_APP.tar.gz.sha256"
+fi

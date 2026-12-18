@@ -430,6 +430,18 @@ The FiveAM total is 1,880 checks with no skips or failures. Browser and
 application smoke checks are additional. The [[file:LATTICE.org][scheduler measurements]]
 describe in-process graphs, not end-to-end throughput.
 
+** P3.3 local compatibility check
+
+SBCL 2.6.11 on Linux x86-64, Chromium 159, isolated dependency sources.
+825 core, 656 database/extension, 108 disposable PostgreSQL and 26
+Kairos (9d9e36a) checks passed. Both transport browser suites and all
+five ASDF isolation probes passed. CLoak 96d611c (499 checks), Switchyard
+f8467bc (198), Observatory 11fe903 and Sleevenotes bf1203d passed the
+downstream probes. Strata main 3e07387 passed its three PostgreSQL
+suites (45/15/38) but failed the literal =display_name= check. The
+companion c376760 passed the literal-key and component probes. Do not
+upgrade unmodified Strata main assuming equivalent parameter handling.
+
 ** Before a public release
 
 - Review the single-write behaviour change and deploy Strata's companion

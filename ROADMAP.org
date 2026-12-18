@@ -129,6 +129,11 @@ recovery. [[file:BENCHMARKS.md][Separate transport load]]: seven rates, 120 seco
 traffic, 256 streams, slow readers and cleanup. Bulk row restoration
 and transient memory under backpressure merit further investigation.
 
-** TODO Developer tooling, examples and release packaging
-Verify installation, documented examples and upgrade paths in clean
-environments. Include the downstream compatibility checks in release review.
+** DONE P3.3 Developer tooling, examples and release packaging
+[[file:starter/README.md][Copyable starter and SQLite board]], [[file:tools/package-source][source archives]] and
+[[file:tools/test-distribution][offline installation and recovery exercise]]. Check the Strata companion
+change and the [[file:ARCHITECTURE.org][compatibility gates]] before any public release.
+
+** TODO P3.2g Targeted performance follow-up
+Measure large SSE writes, bound collection projections and compare
+filter restoration. Repeat endurance, slow-reader and recovery checks.

@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Only committed files. Never include local databases, FASLs or saved images.
+set -euo pipefail
+dest=${1:?Usage: tools/package-source OUTPUT-DIRECTORY [COMMIT]}
+revision=$(git rev-parse --verify "${2:-HEAD}^{commit}")
+name=fluxion-${revision:0:12}
+mkdir -p "$dest"
+file="$name.tar.gz"
+git archive --prefix="$name/" "$revision" | gzip -n > "$dest/$file"
+(cd "$dest" && sha256sum "$file" > "$file.sha256")
+echo "$dest/$file"

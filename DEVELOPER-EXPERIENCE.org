@@ -90,8 +90,16 @@ workload. Report where a simpler alternative wins.
 
 The [[file:tools/compare/README.md][shared board baseline]] measures a single matched interaction in four
 stacks. See [[file:BENCHMARKS.md][results and limits]]. A fresh viewer joining after missed
-updates does not establish draft recovery. Installation time, upgrades
-and the full collaborative workflow remain release exercises.
+updates does not establish draft recovery.
+
+* P3.3 release fixture
+
+[[file:starter/README.md][Fieldnotes]] is the hand-written path: a minimal tally and a two-person
+SQLite board. [[file:tools/test-distribution][The offline release check]] builds from a source archive,
+starts development and packaged applications, rejects a stale toggle,
+recovers the same tab's draft after a gap and reopens committed data
+after SIGTERM. This is not a timed first-user study, a proxy deployment,
+a backup restoration or a historical query. Keep those exercises separate.
 
 * Next implementation decision
 
@@ -103,7 +111,7 @@ slots on Hunchentoot. Check =fluxion.server:app-capacity= before startup
 and =/health= under load. Reserve headroom for actions. On Woo, test a
 stalled reader and verify that peers still receive their patches.
 Repeat with a real browser population before claiming a
-time to visible recovery. The full collaborative board and conflict
-resolution remain separate release exercises.
+time to visible recovery. The example rejects conflicting updates; it
+does not merge concurrent text edits.
 Generate a project only after the hand-written path is worth repeating.
 See [[file:ROADMAP.org][the roadmap]] for dependencies and status.
