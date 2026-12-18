@@ -278,10 +278,11 @@ describe in-process graphs, not end-to-end throughput.
   change with this framework version. The old database branch's literal
   keys are no longer the implicit default.
 - The browser check covers a forced outage, a delayed snapshot, queue
-  overflow and a lost action response. Still measure reconnect storms
-  and resource use under sustained concurrent load.
-- Measure independent sessions over HTTP under sustained load before
-  considering a change to the shared graph default.
+  overflow and a lost action response. The [[file:BENCHMARKS.md][HTTP and SSE baseline]] covers
+  concurrent actions, reconnect waves and mixed traffic. Repeat behind
+  the deployment proxy, with slow readers and sustained database work.
+- Keep shared graphs as the compatibility default. HTTP scaling depends
+  on backend dispatch and connection limits as well as graph contention.
   Compare equivalent end-to-end applications before making performance
   claims about other frameworks. Repeat on additional platforms.
 - An owned Lattice effect observes a successful reactive update. It does

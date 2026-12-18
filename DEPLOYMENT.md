@@ -22,6 +22,14 @@ Test a sequence of patches, not just the first one: an initial write can
 reach the browser even if the writer then fails. `tools/test-browser`
 exercises both backends, reloads two independent sessions and checks cleanup.
 
+On Linux/SBCL, when Clack's Hunchentoot adapter binds its accepted client
+socket, Fluxion sets `TCP_NODELAY` on that connection. Separate short writes
+for headers and body can otherwise stall behind delayed acknowledgements on
+HTTP/1.1 keep-alive. Other acceptors in the Lisp image are unaffected.
+Check small actions on **reused** connections when changing handlers or
+upgrading Clack. See the [loopback baseline](BENCHMARKS.md); repeat behind
+your proxy before choosing a backend or sizing the service.
+
 ## Building for Production
 
 ```lisp

@@ -652,7 +652,20 @@ Fluxion's differentiators for CL developers:
 
 ## Load Testing
 
-Run the built-in load test to verify performance:
+To measure concurrent clients over real sockets, run this from the checkout
+on Linux with SBCL, local ASDF dependencies, Node 22+ and bubblewrap:
+
+```bash
+LEVELS=1,8,32,64 WINDOW=4 SCOPES=session SOAK=120 tools/benchmark-http > trial.jsonl
+```
+
+This runs both servers sequentially. It validates each action result, checks
+the session identity and revision in every broadcast, and measures how long
+streams take to drain. Compare the `sustained` windows, not just the fastest
+request rate. A failed run exits nonzero; require a `complete` record for
+each server and scope. See [method and baseline](BENCHMARKS.md).
+
+For a quick internal stress test with Dexador:
 
 ```bash
 sbcl --load tests/load-test.lisp
@@ -662,7 +675,7 @@ This exercises:
 
 - Cell engine throughput (80K writes across 8 threads)
 - Session management at scale (5K sessions, concurrent access, reaping)
-- SSE event push (50K events to 500 sessions)
+- SSE enqueue (50K events to 500 queues, not client receipts)
 - Full HTTP stack (1,600 concurrent GET and POST requests)
 - Memory stability (10 churn cycles checking for leaks)
 

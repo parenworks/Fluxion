@@ -88,10 +88,12 @@ workload. Report where a simpler alternative wins.
 * Next implementation decision
 
 The counter now exercises a real disconnect, two missed changes, a local
-draft and an action whose response is lost. Repeat that exercise under
-sustained load: how long until the last browser agrees with the server?
-Measure tail latency, errors, queue overflow, resident memory and threads
-before, during and after a wave of reconnects. The full collaborative
-board and conflict resolution remain separate release exercises.
+draft and an action whose response is lost. The [[file:BENCHMARKS.md][socket benchmark]] measures
+reconnect waves, mixed traffic and resource recovery. It exposed a real
+deployment problem: long-lived streams compete with actions for worker
+slots. Make capacity limits visible before startup and reserve headroom
+for actions. Repeat with a real browser population before claiming a
+time to visible recovery. The full collaborative board and conflict
+resolution remain separate release exercises.
 Generate a project only after the hand-written path is worth repeating.
 See [[file:ROADMAP.org][the roadmap]] for dependencies and status.

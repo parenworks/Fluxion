@@ -68,6 +68,8 @@ For SQLite and optional services, load `fluxion/db-tests` and run
 `fluxion/lattice` and `(load "tools/benchmark-lattice.lisp")`.
 For the shared versus isolated session comparison, load `fluxion` and
 `(load "tools/benchmark-session-graphs.lisp")`. Neither measures HTTP throughput.
+For real sockets and verified SSE deliveries see the
+[HTTP and streaming benchmark](BENCHMARKS.md).
 
 The following checks require Linux, Bash, SBCL, bubblewrap and locally
 available ASDF dependencies. Run from the repository root, outside `/tmp`.
@@ -77,6 +79,7 @@ Preload the systems you intend to test before entering the offline sandbox.
 ```bash
 tools/test-postgres                      # initdb, pg_ctl and createdb on PATH
 tools/test-browser                       # Node, playwright-core and Chromium
+tools/benchmark-http                     # Node 22+; keep other load tests idle
 STRATA=/path/to/strata tools/test-postgres    # also run Strata database suites
 PROJECTS=/path/to/checkouts STRATA=/path/to/strata tools/test-downstream
 ```
