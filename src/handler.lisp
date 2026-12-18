@@ -130,7 +130,11 @@ Returns a Clack response or NIL if the path is not an action route."
         (if component
             (handler-case
                 (let* ((*pending-events* (list nil))
-                       (action-events (handle-action component action-keyword params))
+                       (action-events
+                         (with-graph ((if (and session (session-component session component-id))
+                                          (session-graph session)
+                                          (app-graph app)))
+                           (handle-action component action-keyword params)))
                        (cell-events (drain-pending-events))
                        (events (if (listp action-events)
                                    (append action-events cell-events)
@@ -214,7 +218,8 @@ HTML page response."
                (get-or-create-session app env)
              (let* ((*current-session* session)
                     (response
-                     (cond
+                      (with-graph ((session-graph session))
+                       (cond
                        ;; Persistent SSE stream (GET /sse)
                        ((and (eq method :get)
                              (string= path "/sse"))
@@ -238,31 +243,30 @@ HTML page response."
                                             '(200 (:content-type "text/event-stream"
                                                    :cache-control "no-cache"
                                                    :x-accel-buffering "no")))))
-                              (flet ((sse-loop ()
+                             (flet ((sse-loop (send)
                                        (unwind-protect
                                             (handler-case
                                                 (loop until (eq-closed-p queue) do
                                                   (let ((events (dequeue-all-events queue :timeout (min 5 interval))))
                                                     (if events
                                                         (dolist (event events)
-                                                          (funcall writer (format-sse-event event)))
-                                                        (funcall writer (format nil ": keepalive~%~%")))
+                                                          (funcall send (format-sse-event event)))
+                                                        (funcall send (format nil ": keepalive~%~%")))
                                                     ;; Busy streams never hit an idle keepalive.
                                                     (when (>= (- (get-universal-time) last-touch) interval)
                                                       (touch-session session)
                                                       (save-request-session app session)
                                                       (setf last-touch (get-universal-time)))))
-                                              (error ()
-                                                ;; Client disconnected
-                                                nil))
+                                             (error ()
+                                               ;; Client disconnected
+                                               nil))
                                          ;; A reconnect may already own a different queue.
                                          (close-event-queue queue)
-                                         (ignore-errors (funcall writer nil :close t)))))
-                                (if (eq (app-server app) :woo)
-                                    ;; Woo: spawn a thread to avoid blocking the event loop
-                                    (bt:make-thread #'sse-loop :name "fluxion-sse-writer")
-                                    ;; Hunchentoot/others: block the request thread
-                                    (sse-loop)))))))
+                                         (ignore-errors (funcall send nil :close t)))))
+                               (if (eq (app-server app) :woo)
+                                   (start-woo-stream (getf env :clack.io) queue writer #'sse-loop)
+                                   ;; Hunchentoot/others: block the request thread
+                                   (sse-loop writer)))))))
 
                        ;; All POST routes require a valid CSRF token
                        ((and (eq method :post)
@@ -302,7 +306,7 @@ HTML page response."
 
                        ;; Default: serve the page
                        (t
-                        (funcall page-handler app session env)))))
+                        (funcall page-handler app session env))))))
                (save-request-session app session)
                ;; Set session cookie on new sessions (skip for streaming responses)
                (let ((final (if (and new-session-p (listp response))

@@ -6,10 +6,18 @@ exec bwrap --die-with-parent --unshare-net --ro-bind / / --dev /dev \
   --tmpfs "$PWD/static" "$@" --eval '(require :asdf)' \
   --eval '(push (truename "./") asdf:*central-registry*)' \
   --eval '(asdf:load-system "fluxion/examples")' \
-  --eval '(unwind-protect
-              (progn
-                (fluxion.examples.counter:start-counter :port 24001)
-                (uiop:run-program (list "env" "HOME=/tmp" "XDG_CONFIG_HOME=/tmp/config"
-                                        "node" "tools/browser.cjs")
-                                  :output t :error-output t))
-            (fluxion.examples.counter:stop-counter))'
+  --eval '(dolist (server (list :woo :hunchentoot))
+            (unwind-protect
+                (let ((app (fluxion.examples.counter:start-counter :port 24001 :server server)))
+                  (uiop:run-program (list "env" "HOME=/tmp" "XDG_CONFIG_HOME=/tmp/config"
+                                          "node" "tools/browser.cjs")
+                                    :output t :error-output t)
+                  (unless (loop repeat 100
+                                when (and (zerop (fluxion.server:app-sse-connection-count app))
+                                          (not (find "fluxion-sse-writer" (bt:all-threads)
+                                                     :key (function bt:thread-name)
+                                                     :test (function equal))))
+                                  return t
+                                do (sleep 0.1))
+                    (error "~A did not release the browser streams" server)))
+              (fluxion.examples.counter:stop-counter)))'

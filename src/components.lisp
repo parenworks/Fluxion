@@ -100,7 +100,7 @@ Default method does nothing."))
 (defgeneric component-unmounted (component session)
   (:documentation "Called when SESSION is being reaped and COMPONENT will be discarded.
 Override to perform cleanup (cancel timers, close connections, release
-resources). Called inside the session lock during reaping.
+resources). Called after registry removal, outside the session lock.
 Default method does nothing."))
 
 (defmethod component-unmounted ((c component) session)

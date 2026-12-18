@@ -46,6 +46,9 @@
                :documentation "Session store, keyed by session-id string.")
    (session-lock :initform (bt:make-lock "fluxion-session-lock")
                  :accessor app-session-lock)
+   (graph :initform (current-graph) :reader app-graph)
+   (reactive-scope :initarg :reactive-scope :initform :shared
+                   :reader app-reactive-scope)
    (session-ttl :initarg :session-ttl
                 :accessor app-session-ttl
                 :initform 3600
@@ -106,6 +109,7 @@
             (hash-table-count (app-sessions app)))))
 
 (defun make-fluxion-app (&key (port 5000) static-dir (session-ttl 3600)
+                             (reactive-scope :shared)
                              (parameter-keys :keyword)
                              (session-store (make-instance 'memory-session-store))
                              (session-persistence :manual)
@@ -114,15 +118,19 @@
 SERVER is the Clack backend: :woo (default) or :hunchentoot.
 Woo uses libev for async I/O. Install libev-dev to use it.
 REQUEST-LOG: when non-nil (default T), logs every request.
+REACTIVE-SCOPE: :SHARED uses the application's creation graph (default).
+:SESSION selects a fresh graph per session, including restored sessions.
 PARAMETER-KEYS: :KEYWORD for legacy actions, :STRING for literal JSON keys.
 SESSION-PERSISTENCE :AUTOMATIC restores SESSION-STORE at startup, saves
 after request dispatch and collects expired records. Default :MANUAL.
 Middleware is added after creation via ADD-MIDDLEWARE."
+  (check-type reactive-scope (member :shared :session))
   (check-type parameter-keys (member :keyword :string))
   (check-type session-persistence (member :manual :automatic))
   (when (and (eq session-persistence :automatic) (typep session-store 'memory-session-store))
     (error "Automatic persistence requires a persistent session store."))
   (make-instance 'fluxion-app :port port :static-dir static-dir
+                              :reactive-scope reactive-scope
                               :parameter-keys parameter-keys
                               :session-store session-store
                               :session-persistence session-persistence
@@ -218,9 +226,10 @@ The event will be delivered to the browser via the EventSource stream."
 
 (defmethod push-component-patch ((session session) (component component)
                                  &key (mode "morph"))
-  (mark-dirty component)
-  (let ((events (patch-component component :mode mode :force t)))
-    (push-events session events)))
+  (with-graph ((session-graph session))
+    (mark-dirty component)
+    (let ((events (patch-component component :mode mode :force t)))
+      (push-events session events))))
 
 ;;; -------------------------------------------------------
 ;;; Session management (app-level)
@@ -228,13 +237,20 @@ The event will be delivered to the browser via the EventSource stream."
 
 (defun mount-session (app session)
   "Install runtime-only components on a new or restored session."
-  (maphash (lambda (id factory-fn)
-             (let ((component (funcall factory-fn)))
-               (setf (gethash id (session-components session)) component
-                     (component-session component) session)
-               (component-mounted component session)))
-           (app-component-factories app))
-  (setf (gethash (session-id session) (app-sessions app)) session))
+  (setf (slot-value session 'graph)
+        (ecase (app-reactive-scope app)
+          (:shared (app-graph app))
+          (:session (make-graph))))
+  (with-graph ((session-graph session))
+    (maphash (lambda (id factory-fn)
+               (let ((component (funcall factory-fn)))
+                 (setf (gethash id (session-components session)) component
+                       (component-session component) session)
+                 (component-mounted component session)))
+             (app-component-factories app)))
+  ;; Publish only fully mounted sessions. No application code under the registry lock.
+  (bt:with-lock-held ((app-session-lock app))
+    (setf (gethash (session-id session) (app-sessions app)) session)))
 
 (defun restore-sessions (app)
   "Restore active sessions before serving, without remounting existing sessions."
@@ -262,16 +278,13 @@ The event will be delivered to the browser via the EventSource stream."
   "Return (values session is-new-p). Creates a new session if needed.
 Ensures per-session component instances are created from factories."
   (let ((sid (get-session-id-from-env env)))
-    (bt:with-lock-held ((app-session-lock app))
-      (let ((existing (and sid (gethash sid (app-sessions app)))))
-        (if existing
-            (progn
-              (touch-session existing)
-              (values existing nil))
-            (let* ((new-sid (generate-session-id))
-                   (session (make-instance 'session :id new-sid)))
-              (mount-session app session)
-              (values session t)))))))
+    (when sid
+      (bt:with-lock-held ((app-session-lock app))
+        (let ((existing (gethash sid (app-sessions app))))
+          (when existing
+            (touch-session existing)
+            (return-from get-or-create-session (values existing nil)))))))
+  (values (mount-session app (make-instance 'session :id (generate-session-id))) t))
 
 ;;; -------------------------------------------------------
 ;;; Health endpoint

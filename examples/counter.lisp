@@ -60,11 +60,11 @@
 ;; Return :no-patch to suppress defaction's default patch (the cell handles it).
 
 (defaction counter :increment (c)
-  (incf (counter-count c))
+  (with-transaction (incf (counter-count c)))
   '())
 
 (defaction counter :decrement (c)
-  (decf (counter-count c))
+  (with-transaction (decf (counter-count c)))
   '())
 
 (defaction counter :reset (c)
@@ -112,15 +112,14 @@
              (handler-case
                  (let ((now (multiple-value-bind (s min h) (get-decoded-time)
                               (format nil "~2,'0D:~2,'0D:~2,'0D" h min s))))
-                   ;; Push to all sessions
-                   (bordeaux-threads:with-lock-held ((app-session-lock app))
-                     (maphash (lambda (sid session)
-                                (declare (ignore sid))
-                                (let ((clock (session-component session "server-clock")))
-                                  (when clock
-                                    (setf (clock-time clock) now)
-                                    (push-component-patch session clock))))
-                              (app-sessions app))))
+                   ;; Never wait for a session's graph under the registry lock.
+                   (dolist (session (bordeaux-threads:with-lock-held ((app-session-lock app))
+                                      (loop for s being the hash-values of (app-sessions app)
+                                            collect s)))
+                     (let ((clock (session-component session "server-clock")))
+                       (when clock
+                         (setf (clock-time clock) now)
+                         (push-component-patch session clock)))))
                (error () nil))))
          :name "fluxion-clock-ticker")))
 
@@ -173,12 +172,14 @@
           (list (render-counter-page counter clock
                  :csrf-token (session-csrf-token session))))))
 
-(defun start-counter (&key (port 5000))
+(defun start-counter (&key (port 5000) (server :woo))
   (when *app*
     (stop *app*))
 
   (setf *app* (make-fluxion-app
                :port port
+               :server server
+               :reactive-scope :session
                :static-dir (asdf:system-relative-pathname "fluxion" "static/")))
 
   ;; Register factories so each session gets its own instances

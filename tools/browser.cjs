@@ -17,19 +17,42 @@ async function check() {
     const counter = page.locator('#counter .count-display');
     assert.match(await counter.innerText(), /Count: 0 /);
     const clock = page.locator('#server-clock .clock-value');
-    const first = await clock.innerText();
+    let previous = await clock.innerText();
     for (const [name, n] of [['Increment', 1], ['Increment', 2], ['Decrement', 1], ['Reset', 0]]) {
       const response = page.waitForResponse(r => r.url().endsWith('/action/counter/' + name.toLowerCase()));
       await page.getByRole('button', {name}).click();
       assert.equal((await response).status(), 200);
       await counter.filter({hasText: `Count: ${n} `}).waitFor();
     }
-    await page.waitForFunction(old => {
-      const text = document.querySelector('.clock-value').textContent;
-      return text !== old && /\d\d:\d\d:\d\d/.test(text);
-    }, first);
+    // A writer that dies on its first flush can still deliver one patch.
+    for (let i = 0; i < 3; i++) {
+      await page.waitForFunction(old => {
+        const text = document.querySelector('.clock-value').textContent;
+        return text !== old && /\d\d:\d\d:\d\d/.test(text);
+      }, previous);
+      previous = await clock.innerText();
+    }
+    // Separate browser contexts must retain different values after a full render.
+    const other = await browser.newPage();
+    other.setDefaultTimeout(8000);
+    other.on('pageerror', error => errors.push(error.message));
+    await other.goto(page.url());
+    await Promise.all([
+      page.getByRole('button', {name: 'Increment'}).click(),
+      other.getByRole('button', {name: 'Decrement'}).click(),
+    ]);
+    const negative = other.locator('#counter .count-display');
+    await counter.filter({hasText: 'Count: 1 '}).waitFor();
+    await negative.filter({hasText: 'Count: -1 '}).waitFor();
+    await Promise.all([page.reload(), other.reload()]);
+    assert.match(await counter.innerText(), /Count: 1 /);
+    assert.match(await negative.innerText(), /Count: -1 /);
+    await Promise.all([page, other].map(async tab => {
+      const before = await tab.locator('.clock-value').innerText();
+      await tab.waitForFunction(old => document.querySelector('.clock-value').innerText !== old, before);
+    }));
     assert.deepEqual(errors, []);
-    console.log(`PASS Chromium ${browser.version()}: four actions, DOM patches and clock push`);
+    console.log(`PASS Chromium ${browser.version()}: six actions, independent sessions, reload, DOM patches and clock push`);
   } finally {
     await browser.close();
   }

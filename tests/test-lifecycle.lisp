@@ -6,6 +6,70 @@
 (def-suite lifecycle-suite :in fluxion-suite)
 (in-suite lifecycle-suite)
 
+(defclass graph-widget (fluxion:component)
+  ((source :initform (fluxion:make-cell 0) :reader widget-source)
+   (unmounted :initform nil :accessor widget-unmounted))
+  (:default-initargs :id "graph"))
+
+(defmethod fluxion:component-unmounted ((widget graph-widget) session)
+  (declare (ignore session))
+  (setf (widget-unmounted widget) (fluxion:current-graph)))
+
+(defmethod fluxion:handle-action ((widget graph-widget) (action (eql :advance)) params)
+  (declare (ignore params))
+  (fluxion:with-transaction (incf (fluxion:cell-value (widget-source widget))))
+  nil)
+
+(test session-graph-lifecycle
+  (let* ((app (fluxion:make-fluxion-app :reactive-scope :session :request-log nil))
+         (seen nil)
+         (handler (fluxion.server::make-clack-app
+                   app (lambda (app session env)
+                         (declare (ignore app env))
+                         (push session seen)
+                         (is (eq (fluxion:current-graph) (fluxion:session-graph session)))
+                         '(200 nil ("ok"))))))
+    (fluxion:register-component-factory app "graph" (lambda () (make-instance 'graph-widget)))
+    (funcall handler '(:path-info "/"))
+    (funcall handler '(:path-info "/"))
+    (let* ((a (first seen)) (b (second seen))
+           (widget (fluxion:session-component a "graph"))
+           (owner (fluxion:session-graph a)))
+      (is (not (eq owner (fluxion:session-graph b))))
+      (is (eq owner (fluxion:graph-of (widget-source widget))))
+      (fluxion.server::dispatch-component-action app "/action/graph/advance" nil :session a)
+      (is (= 1 (fluxion:cell-value (widget-source widget))))
+      (is (zerop (fluxion:cell-value (widget-source (fluxion:session-component b "graph")))))
+      (setf (fluxion.server:session-last-accessed-at a) 0)
+      (is (= 1 (fluxion.server:reap-sessions app)))
+      (is (eq owner (widget-unmounted widget))))))
+
+(test factory-does-not-block-session-lookup
+  (let* ((app (fluxion:make-fluxion-app :reactive-scope :session))
+         (existing (fluxion.server::get-or-create-session app nil))
+         (cookie (format nil "fluxion-sid=~A" (fluxion.server:session-id existing)))
+         (entered (bt:make-semaphore)) (release (bt:make-semaphore))
+         (done (bt:make-semaphore)) (found nil) (lookup nil))
+    (fluxion:register-component-factory app "graph"
+      (lambda ()
+        (bt:signal-semaphore entered)
+        (bt:wait-on-semaphore release)
+        (make-instance 'graph-widget)))
+    (let ((mount (bt:make-thread (lambda () (fluxion.server::get-or-create-session app nil)))))
+      (unwind-protect
+           (progn
+             (is (bt:wait-on-semaphore entered :timeout 5))
+             (setf lookup (bt:make-thread
+                           (lambda ()
+                             (setf found (fluxion.server::get-or-create-session
+                                          app (list :http-cookie cookie)))
+                             (bt:signal-semaphore done))))
+             (is (bt:wait-on-semaphore done :timeout 5)))
+        (bt:signal-semaphore release)
+        (bt:join-thread mount)
+        (when lookup (bt:join-thread lookup))))
+    (is (eq existing found))))
+
 ;;; -------------------------------------------------------
 ;;; Test component with lifecycle tracking
 ;;; -------------------------------------------------------

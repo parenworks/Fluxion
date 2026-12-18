@@ -27,6 +27,9 @@
                "bordeaux-threads"
                "hunchentoot"
                "clack-handler-hunchentoot"
+               "cffi"
+               "lev"
+               "woo"
                "clack-handler-woo"
                "cl-ppcre")
   :serial t
@@ -51,6 +54,7 @@
      (:file "middleware")
      (:file "router")
      (:file "reaper")
+     (:file "woo-stream")
      (:file "handler")))))
 
 (defsystem "fluxion/tests"

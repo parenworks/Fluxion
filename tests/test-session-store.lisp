@@ -56,16 +56,19 @@
   "Dispatch through two fresh Clack handlers, without manual store calls."
   (let* ((backend (fluxion.db.sqlite:make-sqlite-backend))
          (store (fluxion.session.db:make-db-session-store backend))
-         (sid nil))
+         (sid nil)
+         (original-graph nil))
     (fluxion.db:with-connection (backend)
       (flet ((new-app () (fluxion.server:make-fluxion-app
                           :session-persistence :automatic :session-store store
+                          :reactive-scope :session
                           :request-log nil)))
         (let ((first (fluxion.server::make-clack-app
                       (new-app)
                       (lambda (app session env)
                         (declare (ignore app env))
-                        (setf sid (fluxion.server:session-id session)
+                        (setf original-graph (fluxion:current-graph)
+                              sid (fluxion.server:session-id session)
                               (fluxion.server:session-user session) "Ada")
                         '(200 nil ("ok"))))))
           (funcall first (list :path-info "/"))
@@ -77,6 +80,8 @@
                          (lambda (app session env)
                            (declare (ignore app env))
                            (is (equal "Ada" (fluxion.server:session-user session)))
+                           (is (eq (fluxion:session-graph session) (fluxion:current-graph)))
+                           (is (not (eq original-graph (fluxion:current-graph))))
                            (setf (fluxion.server:session-user session) nil)
                            '(200 nil ("ok"))))))
           (funcall handler (list :path-info "/" :http-cookie
