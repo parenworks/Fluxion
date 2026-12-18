@@ -37,8 +37,15 @@
       (values (lambda () (with-transaction (incf (cell-value source) 2)))
               (lambda () (values runs notifications))))))
 
-(defun measure (shape &key (size 128) (samples 51) (batch 1000))
+(defun measure (shape &key (size 128) (samples 51) (batch 1000) trace-p)
   (multiple-value-bind (update counts) (graph shape size)
+    (when trace-p
+      (let ((original update))
+        (setf update
+              (lambda ()
+                (fluxion.cells:with-reactive-trace (log)
+                  (funcall original)
+                  (assert (not (fluxion.cells:trace-truncated-p log))))))))
     (loop repeat batch do (funcall update))
     (multiple-value-bind (initial-runs initial-notifications) (funcall counts)
       (let ((times (make-array samples))
@@ -62,3 +69,8 @@
 
 (dolist (shape '(:chain :fan-out :diamonds :pruned))
   (measure shape))
+
+(when (uiop:getenv "FLUXION_BENCH_TRACE")
+  (format t "~&Tracing enabled, fresh capture per update, excluding DOT export:~%")
+  (dolist (shape '(:chain :fan-out :diamonds :pruned))
+    (measure shape :trace-p t)))

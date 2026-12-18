@@ -154,10 +154,13 @@ database snapshot. OWNER may be a resource scope."
                (dolist (job results)
                  ;; Check under the graph lock, so a late reader cannot
                  ;; overwrite a newer publication between check and store.
-                 (when (current-result-p job)
-                   (let ((query (refresh-query-cell job)))
-                     (setf (cells:cell-value query) (refresh-value job)
-                           (query-revision query) (refresh-revision job)))))))
+                (let ((query (refresh-query-cell job)))
+                  (if (current-result-p job)
+                      (cells::with-trace-step (:projection query)
+                        (setf (cells:cell-value query) (refresh-value job)
+                              (query-revision query) (refresh-revision job)))
+                      (when cells::*capture*
+                        (cells::trace-step :stale-projection query)))))))
          (error (e) (unless failure (setf failure e)))))
      groups)
     (when failure (error failure))))

@@ -46,6 +46,26 @@
 (test sqlite-projection-contract
   (with-test-db (projection-contract)))
 
+(test trace-only-committed-projections
+  (with-test-db
+    (create-test-collection)
+    (let ((query (rq:make-reactive-query #'item-count :depends-on '("test_items"))))
+      (unwind-protect
+           (cells:with-reactive-trace (log)
+             (signals error
+               (db:with-transaction ()
+                 (db:insert "test_items" '(("name" . "rollback")))
+                 (error "abort")))
+             (db:with-transaction ()
+               (db:insert "test_items" '(("name" . "first")))
+               (db:insert "test_items" '(("name" . "second")))
+               (is (null (cells:trace-events log))))
+             (let ((events (cells:trace-events log)))
+               (is (equal '(:projection :write) (mapcar (lambda (e) (getf e :kind)) events)))
+               (is (equal '(1) (getf (second events) :causes))))
+             (is (= 2 (cells:cell-value query))))
+        (cells:dispose query)))))
+
 (test projection-lifetime-and-graph-isolation
   (with-test-db
     (create-test-collection)

@@ -79,9 +79,10 @@ explicit invalidation. [[file:tests/test-db-reactive.lisp][Tests]] cover stale r
 [[file:LATTICE.org::*Explicit constraint networks][Explicit solves]] stage edits and check competing equations before publication.
 Only strongly connected cycles iterate. Ordinary propagation is unchanged.
 
-** TODO Framework-level tracing and reactive graph visualisation
-Explain which change caused a recomputation, effect and browser patch.
-Measure tracing overhead and make collection optional.
+** DONE Framework-level tracing and reactive graph visualisation
+[[file:LATTICE.org::*Reactive traces][Opt-in traces]] link changes, recomputations, effects and patch creation.
+Export the observed event graph as DOT. Cross-thread delivery and
+browser acknowledgement are outside the capture boundary.
 
 * P3 - Delivery, comparison and distribution
 

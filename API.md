@@ -317,6 +317,10 @@ Scope cleanups run newest first. All are attempted before the first error is re-
 
 **`with-graph ((graph) &body body)`** *(macro)* - Select GRAPH for BODY without locking it. Use WITH-TRANSACTION to batch writes.
 
+**`with-reactive-trace ((log &key (graph '(current-graph)) (limit 1024)) &body body)`** *(macro)* - Bind LOG to an empty trace and run BODY, preserving its return values.
+Record at most LIMIT events for GRAPH on this thread. Return LOG from BODY
+to inspect it later. No names, application values or rendered text are saved.
+
 **`with-transaction (&body body)`** *(macro)* - Batch writes in BODY. Settle computed dependencies and propagators
 before delivering coalesced watcher notifications. This is not rollback.
 Transactions nest: only the outermost transaction flushes.
@@ -416,6 +420,14 @@ Updates height to max(dep heights) + 1 for graph inspection.
 **`solve-constraints (network &rest edits)`** - Solve NETWORK with alternating CELL VALUE edits pinned for this solve.
 Return NETWORK and the total cyclic sweeps. Conflicts and nonconvergence
 signal before publication. Success publishes in one Lattice transaction.
+
+**`trace-dot (log)`** - Return a Graphviz DOT diagram of the captured event history.
+Edges show recorded triggers, not every static dependency in the graph.
+
+**`trace-events (log)`** - Return a detached chronological list of event plists. :CAUSES refers to
+earlier event IDs. :NODE is a trace-local identity, :US elapsed microseconds.
+
+**`trace-truncated-p (instance)`**
 
 **`unwatch (cell entry)`** - Remove a watcher ENTRY from CELL's watchers.
 ENTRY may be a cell-watcher struct or the original function.
@@ -1381,10 +1393,14 @@ This package re-exports symbols from other Fluxion packages for convenience. All
 - `remove-propagator`
 - `resource-scope`
 - `solve-constraints`
+- `trace-dot`
+- `trace-events`
+- `trace-truncated-p`
 - `unwatch`
 - `watch`
 - `with-cell-lock`
 - `with-graph`
+- `with-reactive-trace`
 - `with-transaction`
 
 ### From `fluxion.components`

@@ -324,11 +324,11 @@ is NIL, returns an empty list (no patch sent)."))
             (not (component-dirty-p component))
             (component-last-html component)
             (string= new-html (component-last-html component)))
+       (when fluxion.cells::*capture* (fluxion.cells::trace-step :patch-skipped component))
        '())
       (t
        (setf (component-last-html component) new-html)
        (clear-dirty component)
-       (list (fluxion.events:make-patch-event
-              (component-selector component)
-              new-html
-              :mode mode))))))
+       (prog1 (list (fluxion.events:make-patch-event
+                     (component-selector component) new-html :mode mode))
+         (when fluxion.cells::*capture* (fluxion.cells::trace-step :patch component)))))))

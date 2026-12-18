@@ -6,6 +6,7 @@
   (:export
    #:graph #:make-graph #:current-graph #:with-graph #:graph-of #:graph-mismatch
    #:graph-epoch #:cell-version #:cell-changed-at #:cell-verified-at #:cell-snapshot
+   #:with-reactive-trace #:trace-events #:trace-truncated-p #:trace-dot
    #:resource-scope #:make-resource-scope #:on-dispose #:dispose #:disposed-p
    #:effect #:make-effect
    #:cell #:make-cell #:cell-value #:cell-name #:cell-watchers #:cell-test

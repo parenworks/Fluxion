@@ -105,6 +105,7 @@ fluxion/
     signals.lisp           ; server-side signal store
     resources.lisp         ; resource scopes and disposal
     cells.lisp             ; Lattice: cells, computed cells, propagators, effects
+    tracing.lisp           ; Opt-in causal events and Graphviz export
     components.lisp        ; CLOS component model, defaction, defcomponent
     render.lisp            ; Spinneret rendering helpers
     session.lisp           ; session management and component lookup
@@ -709,6 +710,11 @@ This is what makes `data-on-input` viable for live-as-you-type updates. Each key
 ## Lattice: Reactive Engine
 
 Fluxion's reactive layer is called Lattice (package `fluxion.cells`, aliased as `fluxion.lattice`).
+
+To explain an edit, use `fx:with-reactive-trace` around it on the calling
+thread. `fx:trace-events` returns event records and `fx:trace-dot` produces
+a Graphviz diagram. The [worked example](LATTICE.org#reactive-traces)
+follows unequal paths to one join without recording application values.
 
 ### Cells
 

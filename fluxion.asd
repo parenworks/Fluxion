@@ -7,6 +7,7 @@
   :serial t
   :components ((:file "src/lattice-package")
                (:file "src/resources")
+               (:file "src/tracing")
                (:file "src/cells")
                (:file "src/constraints")))
 
@@ -94,6 +95,7 @@
      (:file "test-lifecycle")
      (:file "test-composition")
      (:file "test-components")
+     (:file "test-tracing")
      (:file "test-server")
      (:file "test-router")
      (:file "test-validation")

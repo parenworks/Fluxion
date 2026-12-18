@@ -33,8 +33,8 @@ describes transactions and storage. The clock now uses a component-owned
 effect. Opted-in components can recover missed state after a disconnect.
 The optional =fluxion/db-reactive= system refreshes declared projections
 after local commits. [[file:tests/test-db-reactive.lisp][The session example]] ties a badge to a query and
-an owned effect. Other writers need an explicit signal. Causal tracing
-is still proposed.
+an owned effect. Other writers need an explicit signal. [[file:LATTICE.org::*Reactive traces][Reactive traces]]
+explain an edit through patch creation within one graph on one thread.
 A database commit does not guarantee delivery to a tab.
 
 * Release exercises

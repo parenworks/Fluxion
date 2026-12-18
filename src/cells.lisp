@@ -193,7 +193,7 @@ select the owner with WITH-GRAPH before starting the transaction."
        (if ,outer
            (progn ,@body)
            (with-cell-lock
-             (let ((*transaction* (make-tx)))
+             (let ((*transaction* (make-tx)) (*links* nil))
                (multiple-value-prog1 (progn ,@body)
                  (tx-flush *transaction*))))))))
 
@@ -308,6 +308,7 @@ Thread-safe: acquires the cell graph lock."
       (unless (funcall (cell-test cell) old-value new-value)
         (flet ((write-value ()
                  (store-change cell new-value (change-epoch))
+                 (when *capture* (trace-step :write cell))
                  (when (cell-watchers cell)
                    (notify-watchers cell new-value old-value))))
           (if (and *implicit-transactions* (not *transaction*) (cell-watchers cell))
@@ -406,10 +407,15 @@ Thread-safe: acquires the cell graph lock."
             (effect-scheduler effect) nil (effect-fn effect) nil)
       t)))
 
+(defstruct (effect-job (:constructor make-effect-job (effect values cause)))
+  effect values cause)
+
 (defun queue-effect (effect)
   (unless (disposed-p effect)
-    (let ((values (mapcar (lambda (cell) (slot-value cell 'value)) (effect-inputs effect))))
-      (push (cons effect values) *effect-jobs*))))
+    (let ((values (mapcar (lambda (cell) (slot-value cell 'value)) (effect-inputs effect)))
+          (cause (when (and *capture* (capturing-p))
+                   (cons (capture-token *capture*) (trace-step :effect-queued effect)))))
+      (push (make-effect-job effect values cause) *effect-jobs*))))
 
 (defun make-effect (inputs fn &key owner (scheduler #'funcall))
   "Subscribe FN to a nonempty list of cells in one graph. No initial call.
@@ -439,9 +445,11 @@ to detach subscriptions and invalidate jobs that have not yet started."
           (on-dispose owner (effect-cleanup effect)))
         effect))))
 
-(defun dispatch-effect (effect values)
+(defun dispatch-effect (job)
   ;; A scheduler may retain the job across unmount or run it on another thread.
-  (let ((graph (graph-of effect)))
+  (let* ((effect (effect-job-effect job))
+         (graph (graph-of effect))
+         (cause (effect-job-cause job)))
     (flet ((claim (reader)
              (with-graph-lock (graph)
                (unless (disposed-p effect) (funcall reader effect)))))
@@ -451,7 +459,13 @@ to detach subscriptions and invalidate jobs that have not yet started."
                    (lambda ()
                      (with-graph (graph)
                        (let ((fn (claim #'effect-fn)))
-                         (when fn (apply fn values)))))))))))
+                         (when fn
+                           ;; Keep neither the recorder nor a graph-wide trace
+                           ;; binding alive when a scheduler defers the job.
+                           (with-trace-step (:effect effect
+                                             :parent (when (eq (car cause) (capture-token *capture*))
+                                                       (cdr cause)))
+                             (apply fn (effect-job-values job)))))))))))))
 
 (defun drain-effects ()
   (let ((failure nil))
@@ -459,7 +473,7 @@ to detach subscriptions and invalidate jobs that have not yet started."
       (when (and *max-propagation-rounds* (> wave *max-propagation-rounds*))
         (error 'propagation-limit-exceeded :rounds wave :remaining (length *effect-jobs*)))
       (dolist (job (nreverse (shiftf *effect-jobs* nil)))
-        (handler-case (dispatch-effect (car job) (cdr job))
+        (handler-case (dispatch-effect job)
           (error (e) (unless failure (setf failure e))))))
     (when failure (error failure))))
 
@@ -491,7 +505,10 @@ Returns the watcher entry (useful for later disconnection)."
     (lambda (new old)
       (declare (ignore new old))
       (if *transaction*
-          (pushnew (cons component mode) (tx-patches *transaction*) :test #'equal)
+          (let ((key (cons component mode)))
+            (pushnew key (tx-patches *transaction*) :test #'equal)
+            (when *capture*
+              (trace-link cell (find key (tx-patches *transaction*) :test #'equal) *cause*)))
           (patch-connected component mode)))
     :owner owner))
 
@@ -570,10 +587,12 @@ Updates height to max(dep heights) + 1 for graph inspection."
       (cond ((eq mode :initial)
              (setf (slot-value computed 'value) new-value))
             ((funcall (cell-test computed) old-value new-value)
+             (when *capture* (trace-step :unchanged computed))
              (setf (slot-value computed 'verified-at) (graph-clock *held-graph*)))
             (t
              (store-change computed new-value
                            (if (eq mode :manual) (change-epoch) (graph-clock *held-graph*)))
+             (when *capture* (trace-step :compute computed))
              (notify-watchers computed new-value old-value))))
     new-value))
 
@@ -673,14 +692,15 @@ Wraps output writes in a transaction to prevent glitches."
   (setf (propagator-active-p propagator) t)
   (unwind-protect
       (with-transaction
-        (let* ((input-values (mapcar #'cell-value (propagator-inputs propagator)))
-               (result (apply (propagator-fn propagator) input-values))
-               (outputs (propagator-outputs propagator)))
-          (if (= (length outputs) 1)
-              (setf (cell-value (first outputs)) result)
-              (loop for cell in outputs
-                    for value in (if (listp result) result (list result))
-                    do (setf (cell-value cell) value)))))
+        (with-trace-step (:propagate propagator)
+          (let* ((input-values (mapcar #'cell-value (propagator-inputs propagator)))
+                 (result (apply (propagator-fn propagator) input-values))
+                 (outputs (propagator-outputs propagator)))
+            (if (= (length outputs) 1)
+                (setf (cell-value (first outputs)) result)
+                (loop for cell in outputs
+                      for value in (if (listp result) result (list result))
+                      do (setf (cell-value cell) value))))))
     (setf (propagator-active-p propagator) nil)))
 
 (defun remove-propagator (propagator)
@@ -711,6 +731,7 @@ Wraps output writes in a transaction to prevent glitches."
 
 (defun tx-schedule (tx cell entry old)
   (let ((target (watcher-target entry)))
+    (when *capture* (trace-link cell (or target entry)))
     (typecase target
       (cell (tx-mark tx target))
       (propagator (pushnew target (tx-propagators tx)))
@@ -752,8 +773,9 @@ Wraps output writes in a transaction to prevent glitches."
       (remhash cell pending))))
 
 (defun tx-deliver (tx)
-  (let ((observers (nreverse (tx-observers tx)))
-        (originals (tx-originals tx)))
+  (let* ((observers (nreverse (tx-observers tx)))
+         (links (when *capture* (take-observer-links observers)))
+         (originals (tx-originals tx)))
     (setf (tx-observers tx) nil
           (tx-originals tx) (make-hash-table :test 'eq))
     ;; A feedback watcher can write a cell watched by a later callback.
@@ -766,8 +788,9 @@ Wraps output writes in a transaction to prevent glitches."
           when (and (member entry (cell-watchers cell))
                     (watcher-active-p entry)
                     (not (funcall (cell-test cell) old new)))
-            do (funcall (if (cell-watcher-p entry) (cell-watcher-fn entry) entry)
-                        new old))))
+            do (with-trace-step (:notify entry :links links)
+                 (funcall (if (cell-watcher-p entry) (cell-watcher-fn entry) entry)
+                          new old)))))
 
 (defun tx-flush (tx)
   (setf (tx-flushing-p tx) t)
@@ -787,7 +810,8 @@ Wraps output writes in a transaction to prevent glitches."
     (when (and (tx-observers tx) (not (tx-queue tx)) (not (tx-propagators tx)))
       (tx-deliver tx)))
   (dolist (patch (nreverse (tx-patches tx)))
-    (patch-connected (car patch) (cdr patch)))
+    (with-trace-step (:render (car patch) :key patch)
+      (patch-connected (car patch) (cdr patch))))
   (loop for effect in (nreverse (tx-effects tx))
         for changes = (gethash effect (tx-effect-changes tx))
         when (loop for (cell . old) in changes

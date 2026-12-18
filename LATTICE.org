@@ -214,6 +214,69 @@ jobs are outside the synchronous feedback budget. See [[file:tests/test-effects.
   reconstruct from authoritative state if settlement fails. Do not emit
   durable side effects from a computation.
 
+* Reactive traces
+
+Use =with-reactive-trace= around a single edit or request on its handling
+thread. No registration, persistent graph index or server is needed. This
+standalone example creates one direct and one longer path to the same join:
+
+#+begin_src lisp
+(fluxion.lattice:with-graph ((fluxion.lattice:make-graph))
+  (let* ((a (fluxion.lattice:make-cell 1))
+         (b (fluxion.lattice:make-computed
+             (lambda () (* 2 (fluxion.lattice:cell-value a)))))
+         (c (fluxion.lattice:make-computed
+             (lambda () (+ 3 (fluxion.lattice:cell-value b)))))
+         (join (fluxion.lattice:make-computed
+                (lambda () (+ (fluxion.lattice:cell-value a)
+                              (fluxion.lattice:cell-value c))))))
+    (fluxion.lattice:with-reactive-trace (log :limit 64)
+      (setf (fluxion.lattice:cell-value a) 3)
+      (assert (= 12 (fluxion.lattice:cell-value join)))
+      (values (fluxion.lattice:trace-events log)
+              (fluxion.lattice:trace-dot log)))))
+#+end_src
+
+The first value is a list of four plists. Event 1 is the source write,
+2 and 3 compute the longer path, and 4 computes the join with causes
+1 and 3. The second value is a DOT string. Write it to =edit.dot= and
+run =dot -Tsvg edit.dot -o edit.svg= to see the two paths converge.
+Graphviz is optional. The diagram describes the recorded edit, not
+every dependency that could have participated.
+
+- =:id= identifies an event. =:node= identifies the object within this
+  capture. Neither identifies a user, a database record or a durable node.
+- =:causes= lists earlier event IDs. These are scheduling triggers, not
+  a reconstruction of values. A coalesced callback can have several.
+  =:epoch= samples the graph clock when the event is recorded. =:us=
+  is elapsed real time since capture began, not a per-event duration.
+- =:write= and =:compute= record accepted changes. =:unchanged= means the
+  computation ran but returned an equivalent result. A pruned descendant
+  did not run and has no event. Equal source writes are silent.
+- =:propagate= and =:notify= mark calls. =:effect-queued= records a job,
+  not execution. =:effect= marks the callback starting after its lifetime
+  check. A deferred or cancelled job need not have both in one capture.
+- The optional database layer reports =:projection= for a refresh accepted
+  for publication and =:stale-projection= for a rejected result. An accepted
+  result may compare equal. Neither event is itself a database commit.
+- The web layer records =:action= for component dispatch, =:render= for
+  connected targets in the transaction flush, and =:patch= or =:patch-skipped=
+  for the default component patch method. Patch creation proves neither
+  transport delivery nor browser application.
+
+The default is the current graph; =:graph= filters without switching
+graphs. Nested captures temporarily replace the outer capture. Captures
+do not cross worker threads. Use the normal transactional scheduler for
+causal edges, not legacy immediate notification. A trace may be partial
+when started mid-update or interrupted by an error.
+
+The default event limit is 1024; pending causal links also have a budget
+of four times the event limit per capture. Check =trace-truncated-p= before
+interpreting missing edges. Only the active recorder maps live objects to
+numbers. Saved events contain no cell values, names, selectors, request
+parameters, SQL or HTML. Treat timings and topology as diagnostic data.
+See [[file:tests/test-tracing.lisp][trace tests]] for feedback, effects, coalescing and isolation.
+
 * Explicit constraint networks
 
 Use =make-constraint= to describe a pure function of ordinary source cells
@@ -341,6 +404,25 @@ runs, not evidence of a statistically significant speedup or regression.
 The reference suite now also checks the change count for every derived
 cell after each of its 12,000 updates. Scheduling remains eager: version
 stamps do not yet implement a demand-driven pull scheduler.
+
+** Tracing overhead
+
+Set =FLUXION_BENCH_TRACE=1= when running [[file:tools/benchmark-lattice.lisp][the standalone benchmark]] to
+repeat each case with a fresh capture per update. Both passes use 51
+batches of 1,000 updates after warmup. Median microseconds per update
+on SBCL 2.6.11, Linux x86-64, excluding inspection and DOT export:
+
+| Shape (size 128) | Before (a0b8c8f) | Disabled | Enabled |
+|------------------+------------------+----------+---------|
+| Chain            |               21 |       22 |      40 |
+| Watched leaves   |               30 |       30 |      73 |
+| Unequal diamonds |               79 |       79 |     172 |
+| Pruned leaves    |               12 |       12 |      13 |
+
+Evaluation and notification counts were identical. These are individual
+runs, not evidence of a zero-cost disabled path. The diamond case allocated
+about 345 KB per update with tracing enabled versus 74 KB disabled.
+Capture selected edits rather than continuously tracing a busy server.
 
 ** Session graph benchmark
 
