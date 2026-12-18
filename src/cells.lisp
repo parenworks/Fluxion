@@ -15,20 +15,64 @@
 ;;; Thread safety
 ;;; -------------------------------------------------------
 ;;;
-;;; All mutations to the cell graph (setting values, adding/removing
-;;; watchers, recomputing, transaction flush) are serialized by a
-;;; single global lock. Reads also acquire the lock to ensure a
-;;; consistent snapshot of cell values. The lock is recursive so
-;;; that watchers triggered during a write can safely read cells.
+;;; Graph selection does not lock. Once a thread enters a graph, all
+;;; nested operations must belong to that graph, including callbacks.
+
+(defstruct (graph (:constructor make-graph ()))
+  "An independent reactive domain with its own transaction lock."
+  (lock (bordeaux-threads:make-recursive-lock "fluxion-graph") :read-only t))
+
+(defvar *current-graph* (make-graph))
+(defvar *held-graph* nil)
 
 (defvar *cell-lock*
-  (bordeaux-threads:make-recursive-lock "fluxion-cell-lock")
-  "Global recursive lock protecting the cell graph.")
+  (graph-lock *current-graph*)
+  "Recursive lock of the selected graph. Use WITH-CELL-LOCK to enter it.")
+
+(defun current-graph ()
+  "Return the graph selected for new cells and explicit transactions."
+  *current-graph*)
+
+(define-condition graph-mismatch (error) ()
+  (:documentation "An operation attempted to nest locks or dependencies across graphs.")
+  (:report (lambda (condition stream)
+             (declare (ignore condition))
+             (write-string "Cannot enter a second reactive graph. Transfer a snapshot outside the transaction." stream))))
+
+(defmacro with-graph ((graph) &body body)
+  "Select GRAPH for BODY without locking it. Use WITH-TRANSACTION to batch writes."
+  (let ((g (gensym "GRAPH")))
+    `(let ((,g ,graph))
+       (when (and *held-graph* (not (eq ,g *held-graph*)))
+         (error 'graph-mismatch))
+       (let ((*current-graph* ,g)
+             (*cell-lock* (graph-lock ,g)))
+         ,@body))))
+
+(defmacro with-graph-lock ((graph) &body body)
+  ;; Avoid acquiring the same recursive mutex for each dependency read.
+  (let ((g (gensym "GRAPH")) (run (gensym "RUN")))
+    `(let ((,g ,graph))
+       (flet ((,run () ,@body))
+         (declare (inline ,run))
+         (if (eq ,g *held-graph*)
+             (,run)
+             (with-graph (,g)
+               (bordeaux-threads:with-recursive-lock-held (*cell-lock*)
+                 (let ((*held-graph* ,g))
+                   (,run)))))))))
 
 (defmacro with-cell-lock (&body body)
-  "Execute BODY while holding the cell graph lock."
+  "Execute BODY while holding the selected graph's lock."
   `(bordeaux-threads:with-recursive-lock-held (*cell-lock*)
-     ,@body))
+     (let ((*held-graph* *current-graph*))
+       ,@body)))
+
+(defgeneric graph-of (node)
+  (:documentation "Return the owning graph of a cell or propagator."))
+
+(defclass graph-node ()
+  ((graph :initform (current-graph) :reader graph-of :type graph)))
 
 ;;; -------------------------------------------------------
 ;;; Pending events (dynamic collection during action handling)
@@ -115,7 +159,8 @@ Bind to NIL for the legacy immediate, possibly glitching propagation order.")
   "Batch writes in BODY. Settle computed dependencies and propagators
 before delivering coalesced watcher notifications. This is not rollback.
 Transactions nest: only the outermost transaction flushes.
-Thread-safe: the outermost transaction holds the cell graph lock."
+The outermost transaction locks the current graph. In a worker thread,
+select the owner with WITH-GRAPH before starting the transaction."
   (let ((outer (gensym "OUTER-")))
     `(let ((,outer *transaction*))
        (if ,outer
@@ -141,7 +186,7 @@ Thread-safe: the outermost transaction holds the cell graph lock."
 (defgeneric cell-height (cell)
   (:documentation "Graph height for inspection: 0 for base cells, max(dependency heights) + 1 for computed cells."))
 
-(defclass cell ()
+(defclass cell (graph-node)
   ((value    :initarg :value
              :initform nil
              :documentation "The current value held by this cell.")
@@ -186,7 +231,7 @@ Used by computed cells to discover their dependencies.")
   "Read the current value of CELL.
 When called inside a computed cell's thunk, records the read for dependency tracking.
 Thread-safe: acquires the cell graph lock."
-  (with-cell-lock
+  (with-graph-lock ((graph-of cell))
     (when *tracking-reads*
       (when (and *transaction* (tx-flushing-p *transaction*))
         (tx-settle *transaction* cell))
@@ -197,7 +242,7 @@ Thread-safe: acquires the cell graph lock."
   "Set CELL to NEW-VALUE. Notifies watchers if the value changed.
 Inside a transaction, downstream notifications are deferred.
 Thread-safe: acquires the cell graph lock."
-  (with-cell-lock
+  (with-graph-lock ((graph-of cell))
     (let ((old-value (slot-value cell 'value)))
       (unless (funcall (cell-test cell) old-value new-value)
         (setf (slot-value cell 'value) new-value)
@@ -228,7 +273,10 @@ the first old value once per round, unless these compare equal.
 TARGET optionally references the downstream cell (for transaction scheduling).
 Thread-safe: acquires the cell graph lock.
 Returns the watcher entry."
-  (with-cell-lock
+  (with-graph-lock ((graph-of cell))
+    (when (and (typep target 'graph-node)
+               (not (eq (graph-of target) (current-graph))))
+      (error 'graph-mismatch))
     (let ((entry (make-cell-watcher :fn fn :target target)))
       (push entry (cell-watchers cell))
       entry)))
@@ -237,7 +285,7 @@ Returns the watcher entry."
   "Remove a watcher ENTRY from CELL's watchers.
 ENTRY may be a cell-watcher struct or the original function.
 Thread-safe: acquires the cell graph lock."
-  (with-cell-lock
+  (with-graph-lock ((graph-of cell))
     (setf (cell-watchers cell)
           (remove entry (cell-watchers cell)
                  :test (lambda (e w)
@@ -307,7 +355,8 @@ this cell are notified if the computed value changes."))
 
 (defun make-computed (thunk &key name (test #'equal))
   "Create a computed cell. THUNK is a zero-argument function that reads
-other cells to produce a value. Dependencies are tracked automatically."
+other cells to produce a value. Dependencies are tracked automatically.
+All dependencies must belong to the current graph."
   (let ((c (make-instance 'computed-cell :thunk thunk :name name :test test)))
     (recompute c)
     c))
@@ -316,6 +365,10 @@ other cells to produce a value. Dependencies are tracked automatically."
   "Recalculate COMPUTED's value by running its thunk.
 Discovers dependencies via *tracking-reads* and rewires watchers.
 Updates height to max(dep heights) + 1 for graph inspection."
+  (with-graph-lock ((graph-of computed))
+    (recompute-locked computed)))
+
+(defun recompute-locked (computed)
   (let* ((*tracking-reads* (list nil))
          (new-value (funcall (computed-thunk computed)))
          (new-deps (car *tracking-reads*))
@@ -371,7 +424,7 @@ Updates height to max(dep heights) + 1 for graph inspection."
 (defgeneric propagator-outputs (propagator)
   (:documentation "List of output cells written by this propagator when it fires."))
 
-(defclass propagator ()
+(defclass propagator (graph-node)
   ((name     :initarg :name
              :accessor propagator-name
              :initform nil
@@ -399,12 +452,23 @@ and the result(s) written to the output cell(s)."))
   "Create and activate a propagator.
 FN receives the current values of INPUTS as arguments.
 For a single output, FN returns one value.
-For multiple outputs, FN returns a list of values."
-  (let ((p (make-instance 'propagator
-                          :inputs inputs :fn fn :outputs outputs :name name)))
-    (install-propagator p)
-    (fire-propagator p)
-    p))
+For multiple outputs, FN returns a list of values.
+All endpoints must share one graph, which also owns the propagator."
+  (let ((endpoint (or (first inputs) (first outputs))))
+    (with-graph-lock ((if endpoint (graph-of endpoint) (current-graph)))
+      (flet ((check-owner (cell)
+               (unless (eq (graph-of cell) (current-graph))
+                 (error 'graph-mismatch))))
+        (mapc #'check-owner inputs)
+        (mapc #'check-owner outputs))
+      (let ((p (make-instance 'propagator
+                              :inputs inputs :fn fn :outputs outputs :name name)))
+        (install-propagator p)
+        (handler-case (fire-propagator p)
+          (error (e)
+            (remove-propagator p)
+            (error e)))
+        p))))
 
 (defmethod print-object ((p propagator) stream)
   (print-unreadable-object (p stream :type t :identity t)
@@ -427,8 +491,12 @@ For multiple outputs, FN returns a list of values."
   "Run the propagator: read inputs, apply function, write outputs.
 Returns immediately if this propagator is already firing (re-entrance guard).
 Wraps output writes in a transaction to prevent glitches."
+  (with-graph-lock ((graph-of propagator))
+    (fire-propagator-locked propagator)))
+
+(defun fire-propagator-locked (propagator)
   (when (propagator-active-p propagator)
-    (return-from fire-propagator))
+    (return-from fire-propagator-locked))
   (setf (propagator-active-p propagator) t)
   (unwind-protect
       (with-transaction
@@ -444,10 +512,11 @@ Wraps output writes in a transaction to prevent glitches."
 
 (defun remove-propagator (propagator)
   "Remove the propagator's watchers from its input cells."
-  (dolist (watcher (propagator-installed-watchers propagator))
-    (dolist (input (propagator-inputs propagator))
-      (unwatch input watcher)))
-  (setf (propagator-installed-watchers propagator) nil))
+  (with-graph-lock ((graph-of propagator))
+    (dolist (watcher (propagator-installed-watchers propagator))
+      (dolist (input (propagator-inputs propagator))
+        (unwatch input watcher)))
+    (setf (propagator-installed-watchers propagator) nil)))
 
 ;;; -------------------------------------------------------
 ;;; Transaction scheduling
@@ -490,7 +559,7 @@ Wraps output writes in a transaction to prevent glitches."
       (cond ((eq (gethash cell pending) :dirty)
              (setf (gethash cell pending) :running)
              (if (typep cell 'computed-cell)
-                 (recompute cell)
+                 (recompute-locked cell)
                  (let ((value (slot-value cell 'value)))
                    (notify-watchers cell value value))))
             (t

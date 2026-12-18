@@ -129,6 +129,7 @@
    #:*current-session*
    #:session
    #:session-id
+   #:session-graph
    #:session-component
    #:session-components
    #:session-csrf-token
@@ -224,7 +225,7 @@
    #:fluxion-app #:make-fluxion-app
    #:register-component #:register-component-factory #:register-action
    #:start #:stop #:patch #:send-event
-   #:session #:session-component #:session-csrf-token
+   #:session #:session-component #:session-csrf-token #:session-graph
    #:session-user #:session-user-roles
    #:authenticated-p #:authenticate #:logout #:has-role-p
    #:require-auth #:require-role
@@ -240,6 +241,7 @@
    #:make-prepend-event #:make-signal-event #:make-script-event
    #:make-redirect-event)
   (:import-from #:fluxion.cells
+   #:graph #:make-graph #:current-graph #:with-graph #:graph-of #:graph-mismatch
    #:cell #:make-cell #:cell-value #:cell-name
    #:watch #:unwatch #:connect #:disconnect
    #:computed-cell #:make-computed #:recompute
@@ -265,7 +267,7 @@
    #:fluxion-app #:make-fluxion-app
    #:register-component #:register-component-factory #:register-action
    #:start #:stop #:patch #:send-event
-   #:session #:session-component #:session-csrf-token
+   #:session #:session-component #:session-csrf-token #:session-graph
    #:session-user #:session-user-roles
    #:authenticated-p #:authenticate #:logout #:has-role-p
    #:require-auth #:require-role
@@ -282,6 +284,7 @@
    #:make-prepend-event #:make-signal-event #:make-script-event
    #:make-redirect-event
    ;; Cells
+   #:graph #:make-graph #:current-graph #:with-graph #:graph-of #:graph-mismatch
    #:cell #:make-cell #:cell-value #:cell-name
    #:watch #:unwatch #:connect #:disconnect
    #:computed-cell #:make-computed #:recompute

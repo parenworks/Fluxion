@@ -32,10 +32,14 @@
 (defgeneric session-user-roles (session)
   (:documentation "List of role keywords for the authenticated user, e.g. (:admin :editor)."))
 
+(defgeneric session-graph (session)
+  (:documentation "Runtime graph used by this session's factories and requests."))
+
 (defclass session ()
   ((id              :initarg :id
                     :accessor session-id
                     :type string)
+   (graph           :initform (current-graph) :reader session-graph)
    (components      :initform (make-hash-table :test 'equal)
                     :accessor session-components
                     :documentation "Component instances for this session, keyed by component-id.")

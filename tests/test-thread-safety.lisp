@@ -8,6 +8,96 @@
 
 (in-suite thread-safety-suite)
 
+(test independent-graph-progress
+  "An unrelated update must finish while the first graph is still settling."
+  (let* ((entered (bt:make-semaphore))
+         (release (bt:make-semaphore))
+         (finished (bt:make-semaphore))
+         (slow (fluxion:make-cell 0))
+         (fast (fluxion:with-graph ((fluxion:make-graph)) (fluxion:make-cell 0)))
+         (derived (fluxion:make-computed
+                   (lambda ()
+                     (when (plusp (fluxion:cell-value slow))
+                       (bt:signal-semaphore entered)
+                       (bt:wait-on-semaphore release))
+                     (1+ (fluxion:cell-value slow)))))
+         (worker (bt:make-thread (lambda () (setf (fluxion:cell-value slow) 1))))
+         (other nil))
+    (unwind-protect
+         (progn
+           (is (bt:wait-on-semaphore entered :timeout 5))
+           (setf other (bt:make-thread
+                        (lambda ()
+                          (setf (fluxion:cell-value fast) 42)
+                          (bt:signal-semaphore finished))))
+           (is (bt:wait-on-semaphore finished :timeout 5)))
+      (bt:signal-semaphore release)
+      (bt:join-thread worker)
+      (when other (bt:join-thread other)))
+    (is (= 2 (fluxion:cell-value derived)))
+    (is (= 42 (fluxion:cell-value fast)))))
+
+(test cross-graph-boundaries
+  "Reject a second lock before mutation or attaching partially installed edges."
+  (let* ((home (fluxion:current-graph))
+         (graph (fluxion:make-graph))
+         (source (fluxion:with-graph (graph) (fluxion:make-cell 0)))
+         (foreign (fluxion:make-cell 10))
+         (observed nil))
+    (signals fluxion:graph-mismatch
+      (fluxion:make-computed (lambda () (fluxion:cell-value source))))
+    (signals fluxion:graph-mismatch
+      (fluxion:make-propagator :inputs (list source) :fn #'identity :outputs (list foreign)))
+    (signals fluxion:graph-mismatch
+      (fluxion:watch source #'list :target foreign))
+    (is (null (fluxion.cells:cell-watchers source)))
+    (fluxion:with-graph (graph)
+      (fluxion:with-transaction
+        (signals fluxion:graph-mismatch (setf (fluxion:cell-value foreign) 99))
+        (signals fluxion:graph-mismatch (fluxion:with-graph (home) (fluxion:with-transaction nil)))
+        (setf (fluxion:cell-value source) 1)))
+    (is (= 10 (fluxion:cell-value foreign)))
+    (fluxion:watch source (lambda (new old)
+                            (push (list (fluxion:current-graph) new old) observed)))
+    (setf (fluxion:cell-value source) 2)
+    (is (equal (list (list graph 2 1)) observed))
+    (is (eq home (fluxion:current-graph)))))
+
+(test nondefault-graph-contention
+  "Worker threads explicitly select the same graph for read-modify-write."
+  (let* ((graph (fluxion:make-graph))
+         (source (fluxion:with-graph (graph) (fluxion:make-cell 0)))
+         (output (fluxion:with-graph (graph) (fluxion:make-cell 0)))
+         (link (fluxion:make-propagator :inputs (list source)
+                                       :outputs (list output) :fn #'1+)))
+    (is (eq graph (fluxion:graph-of link)))
+    (let ((workers (loop repeat 4 collect
+                     (bt:make-thread
+                      (lambda ()
+                        (fluxion:with-graph (graph)
+                          (loop repeat 500 do
+                            (fluxion:with-transaction (incf (fluxion:cell-value source))))))))))
+      (mapc #'bt:join-thread workers))
+    (is (= 2001 (fluxion:cell-value output)))
+    (fluxion:remove-propagator link)
+    (setf (fluxion:cell-value source) 0)
+    (is (= 2001 (fluxion:cell-value output)))))
+
+(test dynamic-foreign-dependency
+  "A branch switch cannot silently rewire to a cell from another graph."
+  (let* ((other (fluxion:with-graph ((fluxion:make-graph)) (fluxion:make-cell 8)))
+         (local (fluxion:make-cell 4))
+         (switch (fluxion:make-cell nil))
+         (value (fluxion:make-computed
+                 (lambda ()
+                   (fluxion:cell-value (if (fluxion:cell-value switch) other local))))))
+    (signals fluxion:graph-mismatch (setf (fluxion:cell-value switch) t))
+    (is (null (fluxion.cells:cell-watchers other)))
+    ;; Transactions do not roll back the source. Restore a valid branch.
+    (setf (fluxion:cell-value switch) nil
+          (fluxion:cell-value local) 12)
+    (is (= 12 (fluxion:cell-value value)))))
+
 ;;; -------------------------------------------------------
 ;;; Helpers
 ;;; -------------------------------------------------------

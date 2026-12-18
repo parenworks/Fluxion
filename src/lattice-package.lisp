@@ -4,6 +4,7 @@
   (:use #:cl)
   (:nicknames #:fluxion.lattice)
   (:export
+   #:graph #:make-graph #:current-graph #:with-graph #:graph-of #:graph-mismatch
    #:cell #:make-cell #:cell-value #:cell-name #:cell-watchers #:cell-test
    #:watch #:unwatch #:connect #:disconnect
    #:*pending-events* #:collect-event #:collect-events #:drain-pending-events
