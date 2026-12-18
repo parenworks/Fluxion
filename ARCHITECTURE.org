@@ -303,7 +303,10 @@ responses in apps with recovery policies. It is neither a durable database
 revision nor a total order of application writes.
 
 Publication and queue replacement share the session stream lock. Install
-the new queue before rendering. Under the queue lock, drain events together
+the new queue before rendering. =push-events= appends a nonempty list
+under one queue lock and wakes the reader once. The session revision
+still advances per event. A reader cannot drain a prefix mid-enqueue,
+but the browser still receives distinct SSE events. Drain events together
 with the final revision and a reset-on-drain overflow flag. Never render
 or perform I/O under either lock. Normal batches retain application event
 IDs and end with =fluxion-cursor=. On overflow, discard the incomplete

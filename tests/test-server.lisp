@@ -212,6 +212,26 @@ Each call creates a fresh queue, closing the previous one for SSE reconnect safe
       (let ((events (fluxion.server::dequeue-all-events q :timeout 0)))
         (is (equal '(:a :b :c) events))))))
 
+(test patch-batch-wakes-reader-at-final-cursor
+  (let* ((session (make-instance 'fluxion.server:session :id "batch"))
+         (wakeups nil))
+    (fx:push-event session :disconnected)
+    (let ((queue (fluxion.server:ensure-event-queue session)))
+      (setf (fluxion.server::eq-notify queue)
+            (lambda ()
+              (push (list (fluxion.server::eq-count queue)
+                          (fluxion.server::eq-revision queue)) wakeups)))
+      (fx:push-events session nil)
+      (fx:push-events session '(:row :summary))
+      (is (equal '((2 3)) wakeups))
+      (is (equal '((:row :summary) 3 nil)
+                 (multiple-value-list (fluxion.server::dequeue-all-events queue :timeout 0))))
+      (setf (fluxion.server::eq-max-size queue) 1)
+      (fx:push-events session '(:row :summary))
+      (is (equal '((1 5) (2 3)) wakeups))
+      (is (equal '((:summary) 5 t)
+                 (multiple-value-list (fluxion.server::dequeue-all-events queue :timeout 0)))))))
+
 ;;; -------------------------------------------------------
 ;;; Capacity and admission
 ;;; -------------------------------------------------------

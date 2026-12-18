@@ -282,6 +282,28 @@ When only a child changes, patch it independently without re-rendering the paren
 
 This sends a patch targeting only the child's DOM selector, leaving the rest of the page untouched.
 
+### Updating several small regions
+
+For read-only labels with stable IDs, send the new contents instead of
+rendering the entire parent. Derive both fragments from the same committed
+snapshot. Send the revision label last so it never announces a missing row.
+
+```lisp
+(fx:push-events session
+  (list (fx:make-patch-event "#task-3" "Task 3: done" :mode "inner")
+        (fx:make-patch-event "#summary" "Revision 1: 11 open" :mode "inner")))
+```
+
+`push-events` wakes the stream reader once for the list. It does not make
+the DOM updates atomic. Use a single parent patch if the browser must
+never show an intermediate state. `inner` replaces child nodes and parses
+HTML: escape user content and prefer morphing for editable controls.
+
+Keep a full render of an authorised recovery root, including the target
+IDs, for initial load, reconnect and overflow. Only reuse a batch across
+sessions when all recipients may see exactly the same content. The
+[task board](tools/compare/board.lisp) shows this for fixed public rows.
+
 ---
 
 ## Server Push Patterns

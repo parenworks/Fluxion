@@ -71,34 +71,38 @@
   (check-type max-size (or null (integer 1 *)))
   (make-instance 'event-queue :max-size max-size :revision revision))
 
-(defun enqueue-event (queue event &optional revision)
-  "Add EVENT to QUEUE in O(1) and wake any waiting reader.
-When the queue is at max-size, drops the oldest event."
+(defun enqueue-events (queue events &optional revision)
+  "Queue EVENTS together and notify once, using REVISION as the final cursor."
+  (unless events (return-from enqueue-events nil))
   (bt:with-lock-held ((eq-lock queue))
-    (when (eq-closed-p queue) (return-from enqueue-event nil))
-    (setf (eq-revision queue) (or revision (1+ (eq-revision queue))))
-    ;; Drop oldest if at capacity
+    (when (eq-closed-p queue) (return-from enqueue-events nil))
+    (setf (eq-revision queue) (or revision (+ (eq-revision queue) (length events))))
     (let ((max (eq-max-size queue)))
-      (when (and max (>= (eq-count queue) max))
-        (let ((budget (eq-budget queue)))
-          (when (and budget (not (eq-overflow-p queue)))
-            (bt:with-lock-held ((stream-budget-lock budget))
-              (incf (stream-budget-overflows budget)))))
-        (setf (eq-overflow-p queue) t)
-        (setf (eq-events queue) (cdr (eq-events queue)))
-        (decf (eq-count queue))
-        (unless (eq-events queue)
-          (setf (eq-tail queue) nil))))
-    ;; Append new event
-    (let ((new-cons (list event)))
-      (if (eq-tail queue)
-          (setf (cdr (eq-tail queue)) new-cons)
-          (setf (eq-events queue) new-cons))
-      (setf (eq-tail queue) new-cons))
-    (incf (eq-count queue))
+      (dolist (event events)
+        (when (and max (>= (eq-count queue) max))
+          (let ((budget (eq-budget queue)))
+            (when (and budget (not (eq-overflow-p queue)))
+              (bt:with-lock-held ((stream-budget-lock budget))
+                (incf (stream-budget-overflows budget)))))
+          (setf (eq-overflow-p queue) t
+                (eq-events queue) (cdr (eq-events queue)))
+          (decf (eq-count queue))
+          (unless (eq-events queue)
+            (setf (eq-tail queue) nil)))
+        ;; The same immutable batch may be published to several sessions.
+        (let ((node (list event)))
+          (if (eq-tail queue)
+              (setf (cdr (eq-tail queue)) node)
+              (setf (eq-events queue) node))
+          (setf (eq-tail queue) node))
+        (incf (eq-count queue))))
     (if (eq-notify queue)
         (funcall (eq-notify queue))
         (bt:condition-notify (eq-condvar queue)))))
+
+(defun enqueue-event (queue event &optional revision)
+  "Add EVENT to QUEUE in O(1), dropping the oldest event at capacity."
+  (enqueue-events queue (list event) revision))
 
 (defun dequeue-all-events (queue &key (timeout 15))
   "Block until events are available or TIMEOUT seconds elapse.

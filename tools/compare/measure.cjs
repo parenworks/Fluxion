@@ -24,7 +24,7 @@ const edits = Array(12).fill(0);
 function start() {
   let cmd, cwd = process.cwd();
   switch (stack) {
-    case 'fluxion':
+    case 'fluxion': case 'fluxion-targeted':
       cmd = [...lisp, '--eval', '(require :asdf)', '--eval', '(push (truename "./") asdf:*central-registry*)',
         '--eval', '(mapc (function asdf:load-system) (quote (:fluxion :fluxion/client :fluxion/db-sqlite)))',
         '--load', 'tools/compare/board.lisp'];
@@ -38,7 +38,9 @@ function start() {
       break;
     default: throw Error(`Unknown stack ${stack}`);
   }
-  return spawn(cmd[0], cmd.slice(1), {cwd, stdio: ['pipe', 'pipe', 'inherit']});
+  const mode = stack === 'fluxion-targeted' ? 'targeted' : 'full';
+  return spawn(cmd[0], cmd.slice(1), {cwd, stdio: ['pipe', 'pipe', 'inherit'],
+    env: {...process.env, FX_BOARD_MODE: mode}});
 }
 
 function resources(pid) {
@@ -121,6 +123,35 @@ async function edit(pages, step) {
   return {revision, actor, task: task + 1, dom, frame};
 }
 
+async function checkTargets(pages, step) {
+  const viewer = pages.at(-1);
+  const stale = expected();
+  // Drop just the EventSource. Keep the same DOM, session and revision.
+  await viewer.evaluate(() => window.FLUXIONEVENTSOURCE.close());
+  const connected = pages.slice(0, -1);
+  await edit(connected, step);
+  await edit(connected, step + 1);
+  assert.deepEqual(await viewer.evaluate(() => window.state()), stale);
+  const sync = viewer.waitForEvent('console', {
+    predicate: msg => msg.text() === 'Fluxion SSE: synchronized gap'
+  });
+  await viewer.evaluate(() => window.fluxionReconnect());
+  await sync;
+  assert.deepEqual(await viewer.evaluate(() => window.state()), expected());
+
+  // Inspect real SSE events only outside the timed window.
+  await viewer.evaluate(() => {
+    window.patches = [];
+    window.FLUXIONEVENTSOURCE.addEventListener('fluxion-patch', event => {
+      const {selector, mode} = JSON.parse(event.data);
+      window.patches.push([selector, mode]);
+    });
+  });
+  const {task} = await edit(pages, step + 2);
+  assert.deepEqual(await viewer.evaluate(() => window.patches),
+    [[`#task-${task}`, 'inner'], ['#summary', 'inner']]);
+}
+
 async function correctness(browser, pages) {
   // Two concurrent writers, then an absent viewer missing two changes.
   await Promise.all([0, 1].map(i => pages[i].evaluate(id => document.querySelectorAll('button')[id].click(), i)));
@@ -136,6 +167,7 @@ async function correctness(browser, pages) {
   pages.push(await open(browser));
   const rejoinMs = ms(performance.now() - start);
   await edit(pages, warmup + samples + 4);
+  if (stack === 'fluxion-targeted') await checkTargets(pages, warmup + samples + 5);
   const db = new DatabaseSync('/tmp/tasks.db', {readOnly: true});
   assert.deepEqual(db.prepare('SELECT edits FROM tasks ORDER BY id').all().map(row => row.edits), edits);
   db.close();

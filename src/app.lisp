@@ -268,10 +268,10 @@ session cursor but are not retained for replay."
   ;; Queue replacement and publication must agree on the cursor boundary.
   (bt:with-lock-held ((session-stream-lock session))
     (unless (session-closed-p session)
-      (let ((queue (session-event-queue session)))
-        (dolist (event events)
-          (let ((revision (incf (session-stream-revision session))))
-            (when queue (enqueue-event queue event revision))))))))
+      (let ((queue (session-event-queue session))
+            (revision (incf (session-stream-revision session) (length events))))
+        (when queue (enqueue-events queue events revision)))))
+  nil)
 
 (defun push-event (session event)
   "Publish one SSE event. Delivery is best effort, not a durable log."

@@ -69,6 +69,32 @@ Only the temporary filesystem is writable. The fixtures are intentionally
 small, loopback-only programs, not deployable services. For instance the
 Node session map has no expiry and its streams assume fast local readers.
 
+## Targeted rendering experiment
+
+Compare the original Fluxion board with `fluxion-targeted` on the same
+runtime. No Elixir installation or third-party browser assets are needed
+for this pair. Use the same SBCL and Playwright setup as above.
+
+```bash
+STACKS="fluxion fluxion-targeted" tools/benchmark-compare > /tmp/regions.jsonl
+node tools/compare/report.cjs /tmp/regions.jsonl
+```
+
+The control still morphs the entire board. The alternative compares the
+previous and committed snapshots under the writer lock and constructs
+one shared list of patches for the changed task labels and the summary,
+in that order. All viewers see identical public labels. It does not cache
+private HTML across sessions. Both paths read the same twelve SQLite
+rows after every write. The comparison measures the combined change in
+rendering, fan-out and payload, not the cost of a single queue wakeup.
+
+After the normal checks, the targeted trial closes one viewer's EventSource
+without closing its page. Two edits must leave that page stale. Reconnecting
+must deliver a gap snapshot, then the next edit must send just the changed
+row and summary selectors, in order. This additional probe is outside
+the timing and resource windows. Initial and recovery snapshots include
+the stable target IDs, so the extra markup is not free on reconnect.
+
 ## Protocol
 
 1. Run two and six viewers separately. Rotate stack order once per round

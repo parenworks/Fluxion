@@ -97,6 +97,28 @@ Application events, not browser replay. See [[file:GUIDE.md][the guide]] for sco
 [[file:BENCHMARKS.md][Browser latency and resource results]] with [[file:tools/compare/baseline.jsonl][raw trials]] for two and six viewers.
 Paced local edits, not saturation, persistent disk or WAN measurements.
 
+** DONE P3.2a Fine-grained rendering
+[[file:tools/compare/board.lisp][Targeted fixed-row updates]] and a single queue wakeup per batch.
+[[file:BENCHMARKS.md][Matched trials]] reduced six-viewer traffic by 30.4% with unchanged RSS.
+Rendering boundaries are explicit, not inferred from application code.
+
+** TODO P3.2b Reactive keyed collections
+Handle insertions, removals and reordering without losing row identity,
+focus or drafts. Keep complete authorised snapshots for recovery.
+
+** TODO P3.2c Patch encoding and network efficiency
+Measure remaining envelope and transport costs before changing the
+protocol. Preserve recovery and compatibility with existing clients.
+
+** TODO P3.2d Memory and allocation profiling
+Separate startup and retained heap from per-session and per-stream costs.
+
+** TODO P3.2e Production image footprint
+Compare saved images, standalone builds and prebuilt browser assets.
+
+** TODO P3.2f Expanded comparative benchmarks
+Exercise larger boards, more viewers and interrupted connections.
+
 ** TODO Developer tooling, examples and release packaging
 Verify installation, documented examples and upgrade paths in clean
 environments. Include the downstream compatibility checks in release review.

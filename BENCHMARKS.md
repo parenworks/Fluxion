@@ -45,7 +45,7 @@ the largest resident process, while LiveView used more server CPU per edit.
 The Node fixtures had the smallest resident processes. RSS includes the
 loaded runtimes, compiler state and dependencies, not just session data.
 The Fluxion fixture sends a whole board fragment for one task change.
-Measure smaller patch boundaries before changing the transport.
+The next experiment compares smaller patch boundaries on the same transport.
 
 Reference environment: Intel Core i7-13620H, Linux 7.3.6, Chromium
 159.0.8154.58, Playwright 1.66.0, SBCL 2.6.11, Woo 20261129 snapshot,
@@ -60,6 +60,41 @@ are neither saturation results nor production service targets.
 startup metadata, thread counts, resource deltas and rejoin timings.
 Run `node tools/compare/report.cjs` to regenerate the extended table
 without launching servers.
+
+## P3.2a: targeted board updates
+
+This paired experiment reruns the original full-board fixture and a
+[targeted variant](tools/compare/board.lisp) on the same Fluxion revision.
+Both use the same queue implementation, SQLite workload and loopback
+environment. The targeted variant computes the public labels once per
+commit and sends two `inner` patches per viewer: the changed task and
+then the summary. Full snapshots still cover initial load and recovery.
+No client or wire format change is required.
+
+Four alternating rounds per viewer count, 15 warm-up and 100 timed edits
+per trial. All 16 trials passed, covering 1,600 edits and 6,400 viewer
+observations. Each targeted trial also closed a viewer's EventSource,
+missed two edits, recovered the same page via a gap snapshot, and checked
+the next two SSE selectors in order. These probes were not timed.
+
+| Viewers | Patch | Last DOM ms (p50 / p95 / p99) | Last frame p95 ms | Bytes/edit | CPU ms/edit | RSS MiB |
+| ---: | --- | --- | ---: | ---: | ---: | ---: |
+| 2 | Full | 1.5 / 1.8 / 1.9 | 13.7 | 2,255 | 0.45 | 177.3 |
+| 2 | Targeted | 1.4 / 1.7 / 1.8 | 13.4 | 1,786 | 0.40 | 177.3 |
+| 6 | Full | 1.7 / 2.0 / 2.3 | 16.4 | 4,617 | 0.65 | 177.3 |
+| 6 | Targeted | 1.5 / 1.8 / 2.3 | 13.7 | 3,212 | 0.58 | 177.3 |
+
+Loopback traffic fell in every pair: 20.8% overall for two viewers and
+30.4% for six. The six-viewer result remains above the exploratory 3,000
+bytes/edit goal. Median and p95 DOM latency improved slightly in the
+pooled samples, but one six-viewer round had a higher targeted p95.
+There was no measurable RSS saving. Compare within this run, not against
+the earlier four-stack baseline. The cost of a larger initial render with
+stable IDs is outside this window, as are insertion, deletion and reorder.
+
+[Reproduce the comparison](tools/compare/README.md#targeted-rendering-experiment)
+or run `node tools/compare/report.cjs tools/compare/regions.jsonl` against
+the [raw trials](tools/compare/regions.jsonl).
 
 ## Transport scalability
 
