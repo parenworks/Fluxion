@@ -5,12 +5,11 @@
   (:local-nicknames (#:db #:fluxion.db) (#:bt #:bordeaux-threads)))
 (in-package #:fluxion.compare)
 
-(defvar *app* (make-fluxion-app :port 24002 :server :woo :request-log nil
-                               :static-dir #p"/tmp/static/" :reactive-scope :session))
-(defvar *writer* (bt:make-lock "board updates"))
-(defvar *board* (make-cell nil))
-(defvar *mode* (uiop:getenv "FX_BOARD_MODE"))
-(defvar *patches* (when (member *mode* '("targeted" "compact") :test #'equal) (make-cell nil)))
+(defvar *writer*)
+(defvar *board*)
+(defvar *mode*)
+(defvar *patches*)
+(defparameter *schema* (uiop:read-file-string "tools/compare/board.sql"))
 
 (defun snapshot ()
   (mapcar (lambda (row) (cdar row))
@@ -95,16 +94,32 @@
                            id id))
                  (write-string (render (session-component session "board")) s))))))
 
-(db:connect (fluxion.db.sqlite:make-sqlite-backend :database "/tmp/tasks.db"))
-(dolist (sql (uiop:split-string (uiop:read-file-string "tools/compare/board.sql")
-                               :separator '(#\;)))
-  (when (find-if-not (lambda (c) (member c '(#\Space #\Newline #\Return #\Tab))) sql)
-    (fluxion.rdb:sql-execute sql)))
-(setf (cell-value *board*) (snapshot))
-(fluxion.client:build-client :output-path #p"/tmp/static/fluxion.js")
-(register-component-factory *app* "board"
-  (lambda () (make-instance (if *patches* 'targeted-board 'board))) :recover t)
-(start *app* #'page :debug nil)
-(format t "~&READY ~D ~A~%" (sb-posix:getpid) (lisp-implementation-version))
-(finish-output)
-(unwind-protect (read-line *standard-input* nil) (stop *app*))
+(defun run-board (&key build-client)
+  ;; Only code and the schema are saved. Initialise process-owned objects
+  ;; after restore, with the current environment and no saved connections.
+  (setf *mode* (uiop:getenv "FX_BOARD_MODE")
+        *writer* (bt:make-lock "board updates")
+        *board* (make-cell nil)
+        *patches* (when (member *mode* '("targeted" "compact") :test #'equal) (make-cell nil)))
+  (let ((app (make-fluxion-app :port 24002 :server :woo :request-log nil
+                               :static-dir #p"/tmp/static/" :reactive-scope :session)))
+    (db:connect (fluxion.db.sqlite:make-sqlite-backend :database "/tmp/tasks.db"))
+    (dolist (sql (uiop:split-string *schema* :separator '(#\;)))
+      (when (find-if-not (lambda (c) (member c '(#\Space #\Newline #\Return #\Tab))) sql)
+        (fluxion.rdb:sql-execute sql)))
+    (setf (cell-value *board*) (snapshot))
+    (when build-client
+      (uiop:symbol-call :fluxion.client :build-client :output-path #p"/tmp/static/fluxion.js"))
+    (register-component-factory app "board"
+      (lambda () (make-instance (if *patches* 'targeted-board 'board))) :recover t)
+    (start app #'page :debug nil)
+    (format t "~&READY ~D ~A~%" (sb-posix:getpid) (lisp-implementation-version))
+    (finish-output)
+    (unwind-protect
+         (loop while (equal "collect" (read-line *standard-input* nil)) do
+           (sb-ext:gc :full t)
+           (format t "~&COLLECTED ~D ~D ~D~%" (sb-kernel:dynamic-usage)
+                   (fluxion.server:app-session-count app)
+                   (fluxion.server:app-sse-connection-count app))
+           (finish-output))
+      (stop app))))

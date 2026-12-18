@@ -117,8 +117,10 @@ and legacy fallback. [[file:tools/compare/compact.jsonl][Matched browser trials]
 stream churn. Web loads ironclad/core. Ordered row vectors cut allocation
 per viewer for a single-label edit at 1,000 rows by 93.6%. See [[file:BENCHMARKS.md][results]].
 
-** TODO P3.2e Production image footprint
-Compare saved images, standalone builds and prebuilt browser assets.
+** DONE P3.2e Production image footprint
+[[file:tools/benchmark-images][Six configurations]] and [[file:BENCHMARKS.md][six-viewer checks]] favour the uncompressed
+executable for this board. Median 50.5 ms ready, 119.7 MiB after 100
+edits, but 123.6 MiB after 1,000. Not a sustained 120 MiB budget.
 
 ** TODO P3.2f Expanded comparative benchmarks
 Exercise larger boards, more viewers and interrupted connections.

@@ -51,3 +51,40 @@ for (const n of levels) {
 }
 console.log(`\n${trials.length} trials, ${trials.reduce((n, t) => n + t.samples, 0)} measured edits, ` +
   `${trials.reduce((n, t) => n + t.samples * t.viewers, 0)} viewer observations.`);
+
+if (trials.some(t => t.profile)) {
+  const variants = ['development', 'prebuilt', 'core', 'executable', 'compressed', 'clean'];
+  assert.equal(levels.length, 1);
+  assert.equal(trials.length, rounds * variants.length);
+  for (const [i, t] of trials.entries()) {
+    assert.equal(t.round, Math.floor(i / variants.length) + 1);
+    assert.equal(t.stack, variants[(i + t.round - 1) % variants.length]);
+    assert.equal(t.runtime, trials[0].runtime);
+    const p = t.profile;
+    assert.equal(p.assetBytes, trials[0].profile.assetBytes);
+    assert(p.assetBytes > 0 && p.readyMs > 0 && p.healthMs >= p.readyMs && p.firstPageMs > 0);
+    assert(p.collected.heap > 0);
+    if (['development', 'prebuilt'].includes(t.stack)) assert.equal(p.imageBytes, null);
+    else assert(p.imageBytes > 0);
+    for (const s of [p.initial, p.active, p.collected])
+      assert(s.rssKiB >= s.pssKiB && s.pssKiB >= s.privateKiB && s.privateKiB > 0);
+  }
+  console.log(`\nMedians, ${rounds} round${rounds === 1 ? '' : 's'}, ${trials[0].profile.assetBytes} JS bytes. ` +
+    'Memory in MiB: initial / active / collected.');
+  table('Variant', 'Image MiB', 'Ready ms', 'Health ms', 'First HTML ms', 'RSS', 'PSS', 'Private', 'Heap after GC');
+  table(...Array(9).fill('---'));
+  for (const name of variants) {
+    const profiles = trials.filter(t => t.stack === name).map(t => t.profile);
+    const median = fn => {
+      const xs = profiles.map(fn).sort((a, b) => a - b);
+      return mean([xs[Math.floor((rounds - 1) / 2)], xs[Math.floor(rounds / 2)]]).toFixed(1);
+    };
+    const memory = key => ['initial', 'active', 'collected']
+      .map(stage => median(p => p[stage][key] / 1024)).join(' / ');
+    const size = profiles[0].imageBytes;
+    assert(profiles.every(p => p.imageBytes === size));
+    table(name, size ? (size / 2 ** 20).toFixed(2) : '-', median(p => p.readyMs),
+      median(p => p.healthMs), median(p => p.firstPageMs), memory('rssKiB'), memory('pssKiB'),
+      memory('privateKiB'), median(p => p.collected.heap / 2 ** 20));
+  }
+}

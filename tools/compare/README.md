@@ -117,6 +117,62 @@ and an even number of rounds. The timed board toggles fixed labels; it
 does not measure keyed reordering. Use the separate
 [keyed event probe](../keyed-payloads.lisp) for that encoding.
 
+## Production image comparison
+
+Run `tools/benchmark-images` from the project root, **not** the Lisp
+fixture directly. This is a disposable SQLite board, not a release build.
+Use the Linux setup above, SBCL with `:sb-core-compression`, and bubblewrap
+support for nested user and PID namespaces. No Elixir or Node web server
+assets are required. The runtime mounts assume the host's merged `/usr`
+x86-64 library layout and matching native libraries. Set `FX_LIBEV` to an
+absolute path to `libev.so.4` if it isn't in the system loader's paths.
+Make it available to the Lisp build launcher too. Set `SBCL` to the
+absolute path of the matching runtime if it isn't the `sbcl` on `PATH`.
+
+```bash
+tools/benchmark-images > /tmp/images.jsonl
+node tools/compare/report.cjs /tmp/images.jsonl
+ROUNDS=1 SAMPLES=1000 tools/benchmark-images > /tmp/images-long.jsonl
+node tools/compare/report.cjs /tmp/images-long.jsonl
+```
+
+`VIEWERS` is one number (default 6). `ROUNDS=1 WARMUP=2 SAMPLES=4`
+does a smoke run. The six-round default rotates the starting configuration
+so every variant occupies each position once. All use the compact board.
+
+| Variant | Startup path |
+| --- | --- |
+| `development` | Load Fluxion, client and SQLite through ASDF, load board source, generate JS |
+| `prebuilt` | Load Woo adapter and SQLite through ASDF, load board source, use prebuilt JS |
+| `core` | Matching SBCL runtime plus uncompressed application core |
+| `executable` | Same application including the runtime |
+| `compressed` | Executable with SBCL default compression |
+| `clean` | Uncompressed executable after clearing ASDF configuration and registered systems |
+
+The outer sandbox warms one FASL cache and builds all four images on
+temporary storage. It uses a separate process to build `fluxion.js` so
+Parenscript isn't loaded into the saved applications. Each trial has a
+fresh network namespace, server, browser and database. The four image
+variants run in a further sandbox with a fresh PID namespace, cleared
+environment, system libraries, `/proc`, `/dev`, the selected artifact,
+the JS asset and writable temporary storage. Only `core` gets a separate
+SBCL runtime. No checkout, user home, Quicklisp or compiler cache is
+mounted there. Image builds, prebuilt asset staging and browser launch
+are outside the server startup timer. The images disappear on exit.
+
+`profile.readyMs` runs from process spawn through the board's ready
+message, including the extra sandbox launch for images. `healthMs` ends
+after the memory sample and first successful JSON `/health` request.
+`firstPageMs` is Chromium's request start to response end for the first
+board HTML, not JavaScript execution or first paint. All viewer contexts
+must have distinct CSRF tokens. The driver measures `initial`, `active`
+and `collected` memory from the actual server PID (not bubblewrap).
+`active` follows timed edits. A pipe command then forces a full GC and
+confirms all sessions and streams are present. The subsequent concurrent
+edits, rejoin, missed-update recovery and SQLite checks must still pass,
+and closing the control pipe must stop the server with exit code zero.
+This does not test process signals, user login or a disk-cold deployment.
+
 ## Protocol
 
 1. Run two and six viewers separately. Rotate stack order once per round

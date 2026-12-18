@@ -283,6 +283,91 @@ before/after the explicit GC: dynamic bytes, RSS KiB, PSS KiB and private
 clean + dirty KiB. `allocated` is bytes, `cpuUs` and `gcUs` are microseconds
 for the operation, not including sampling or the explicit collection.
 
+## P3.2e: production images
+
+**Use the uncompressed executable as the default for this board.** It
+needs no source checkout or separate SBCL installation. The compressed
+executable is much smaller on disk but starts more slowly and uses more
+resident memory. Clearing ASDF state saves little here and can break
+applications that do runtime system discovery.
+
+The [image comparison](tools/compare/README.md#production-image-comparison)
+uses the compact task board on SBCL 2.6.11, Linux x86-64, the same host
+and Chromium as P3.2d. Each of six variants ran in all six positions,
+with an isolated server, browser, database and loopback per trial.
+Six viewers, 15 warm-up edits and 100 measured edits per trial: 3,600
+edits and 21,600 verified viewer observations. **All 36 trials passed**,
+including concurrent writes, fresh rejoin, recovery from a missed pair of
+edits, the next compact patch, SQLite counters and clean pipe-driven exit.
+
+### File size and startup
+
+Medians in milliseconds from [raw trials](tools/compare/images.jsonl).
+Ready is the server's message; health includes sampling its memory and
+issuing a checked HTTP request. First HTML is the network portion of
+the first Chromium page navigation after that probe, not time from spawn.
+Image sizes exclude the common 34,881-byte JS file and native libraries.
+The separate core also needs the matching 1,999,128-byte SBCL runtime.
+
+| Variant | Image MiB | Ready ms | Health ms | First HTML ms |
+| --- | ---: | ---: | ---: | ---: |
+| Development | - | 997.2 | 1,017.5 | 9.7 |
+| Prebuilt JS, minimal ASDF | - | 922.2 | 942.4 | 11.6 |
+| Saved core | 126.73 | 50.8 | 73.3 | 12.0 |
+| Executable | 128.66 | 50.5 | 72.3 | 12.1 |
+| Compressed executable | 19.20 | 125.9 | 146.8 | 9.9 |
+| Executable, ASDF state cleared | 128.54 | 51.1 | 73.7 | 12.7 |
+
+This measures process startup from warm files, not building the images
+or reading them from cold disk. The controls share a primed compiler
+cache. The four packaged variants include starting a second bubblewrap
+sandbox without the source tree, compiler cache or Quicklisp. They load
+prebuilt JavaScript and open a new SQLite database only at runtime.
+`prebuilt` also omits loading the Parenscript system, so its difference
+from `development` is not just JS generation time.
+
+### Memory and update costs
+
+Median server memory in MiB: immediately after ready, after measured
+edits with all six streams open, then after a forced full GC with those
+same streams open. The last column pools last-viewer DOM latencies from
+600 timed edits per variant. Every trial used 2,504 bytes/edit rounded.
+
+| Variant | RSS initial / active / GC | PSS initial / active / GC | Heap after GC | DOM p95 ms |
+| --- | ---: | ---: | ---: | ---: |
+| Development | 140.2 / 146.4 / 140.1 | 110.1 / 117.0 / 110.8 | 62.2 | 1.8 |
+| Prebuilt JS, minimal ASDF | 154.8 / 140.1 / 140.0 | 125.4 / 110.7 / 110.6 | 61.6 | 1.8 |
+| Saved core | 90.1 / 119.4 / 133.0 | 84.8 / 114.0 / 127.6 | 51.1 | 1.8 |
+| Executable | 90.1 / 119.7 / 133.0 | 85.1 / 114.7 / 128.0 | 51.1 | 1.7 |
+| Compressed executable | 147.3 / 147.8 / 148.6 | 142.2 / 142.7 / 143.6 | 51.1 | 1.7 |
+| Executable, ASDF state cleared | 89.5 / 119.0 / 133.6 | 84.5 / 114.0 / 128.5 | 50.3 | 1.8 |
+
+Compare against **this run's** control rather than the earlier 161.7 MiB
+figure: the compiler cache, fixture startup and health probe differ.
+Active RSS dropped 26.7 MiB for the executable, but PSS dropped just
+2.3 MiB and private pages rose from 110.4 to 114.2 MiB. After GC the
+executable had lower RSS but higher PSS than development. The saved
+artifacts have their own mappings; proportional accounting depends on
+what other processes share. Do not turn an RSS difference into an
+estimate of physical RAM saved across deployments.
+
+### Does 120 MiB hold up?
+
+**No.** All six uncompressed executable trials ended the 100-edit window
+below 120 MiB RSS, but one was within 0.03 MiB of the threshold. A
+[separate 1,000-edit check](tools/compare/images-long.jsonl) ran all six
+variants once, without any explicit GC until after the timed window.
+The executable reached 123.6 MiB compared with 154.9 MiB for development.
+Even the ASDF-cleared executable reached 122.9 MiB. After forced GC the
+ordinary executable measured 132.9 MiB. These are samples, not peaks.
+
+All six longer trials passed (6,000 edits, 36,000 viewer observations).
+The executable and development control both measured 1.8 ms last-viewer
+DOM p95, 0.39 ms server CPU/edit and 2,517 bytes/edit. This follow-up
+checks sensitivity to edit count; one run is neither a repeatable timing
+comparison nor a long-duration soak. Do not set a 120 MiB service limit
+from the shorter result.
+
 ## Transport scalability
 
 The original [P1.4 measurements](tools/http-baseline.jsonl) below predate

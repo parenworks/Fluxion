@@ -7,8 +7,10 @@ const {createInterface} = require('node:readline');
 const {DatabaseSync} = require('node:sqlite');
 const {setTimeout: sleep} = require('node:timers/promises');
 const {chromium} = require('playwright-core');
+const images = require('./images.cjs');
 
 const [stack, count, round, ...lisp] = process.argv.slice(2);
+const image = process.env.FX_IMAGE;
 const viewers = Number(count), warmup = Number(process.env.WARMUP || 15);
 const samples = Number(process.env.SAMPLES || 100);
 assert([viewers, warmup, samples].every(n => Number.isInteger(n) && n > 0) && viewers >= 2);
@@ -16,18 +18,22 @@ const ticks = Number(execFileSync('getconf', ['CLK_TCK']));
 const playwright = require('playwright-core/package.json').version;
 const read = path => fs.readFileSync(path, 'utf8');
 const base = 'http://127.0.0.1:24002/';
-const log = fields => console.log(JSON.stringify({stack, viewers, round: Number(round), ...fields}));
+const log = fields => console.log(JSON.stringify({stack: image || stack, viewers, round: Number(round), ...fields}));
 const ms = n => Number(n.toFixed(3));
 const errors = [];
 const edits = Array(12).fill(0);
 
 function start() {
+  if (image && image !== 'development' && image !== 'prebuilt') return images.launch(image);
   let cmd, cwd = process.cwd();
   switch (stack) {
     case 'fluxion': case 'fluxion-targeted': case 'fluxion-compact':
       cmd = [...lisp, '--eval', '(require :asdf)', '--eval', '(push (truename "./") asdf:*central-registry*)',
-        '--eval', '(mapc (function asdf:load-system) (quote (:fluxion :fluxion/client :fluxion/db-sqlite)))',
-        '--load', 'tools/compare/board.lisp'];
+        '--eval', image === 'prebuilt'
+          ? '(mapc (function asdf:load-system) (quote (:fluxion/woo :fluxion/db-sqlite)))'
+          : '(mapc (function asdf:load-system) (quote (:fluxion :fluxion/client :fluxion/db-sqlite)))',
+        '--load', 'tools/compare/board.lisp', '--eval', image === 'prebuilt'
+          ? '(fluxion.compare::run-board)' : '(fluxion.compare::run-board :build-client t)'];
       break;
     case 'liveview':
       cwd = __dirname;
@@ -177,30 +183,28 @@ async function correctness(browser, pages) {
   await edit(pages, warmup + samples + 4);
   if (stack === 'fluxion-targeted' || stack === 'fluxion-compact')
     await checkTargets(pages, warmup + samples + 5);
-  const db = new DatabaseSync('/tmp/tasks.db', {readOnly: true});
+  const db = new DatabaseSync(images.database(image), {readOnly: true});
   assert.deepEqual(db.prepare('SELECT edits FROM tasks ORDER BY id').all().map(row => row.edits), edits);
   db.close();
   return rejoinMs;
 }
 
 async function run() {
+  if (image) images.prepare(image);
+  const started = performance.now();
   const server = start();
+  const exit = once(server, 'close');
   let browser;
   const timeout = setTimeout(() => server.kill('SIGKILL'), 120000);
   try {
-    const lines = createInterface({input: server.stdout});
-    let ready;
-    for await (const line of lines) {
-      if (line.startsWith('READY ')) {
-        ready = line.split(' ');
-        break;
-      }
-    }
-    assert(ready, 'Server exited during startup');
-    const [, pid, runtime] = ready;
+    const lines = createInterface({input: server.stdout})[Symbol.asyncIterator]();
+    const [, reported, runtime] = await images.message(lines, 'READY');
+    const pid = image ? await images.serverPid(server, reported) : reported;
+    const profile = image ? await images.ready(image, pid, started, base) : undefined;
     browser = await chromium.launch({executablePath: process.env.CHROMIUM || '/usr/bin/chromium',
       env: {...process.env, HOME: '/tmp'}});
     const pages = await Promise.all(Array.from({length: viewers}, () => open(browser)));
+    if (image) profile.firstPageMs = await images.verifyPages(pages);
     for (let i = 0; i < warmup; i++) await edit(pages, i);
     const rows = [], before = resources(pid);
     for (let i = 0; i < samples; i++) {
@@ -210,8 +214,17 @@ async function run() {
       rows.push(await edit(pages, warmup + i));
     }
     const after = resources(pid);
+    if (image) await images.collect(server, lines, pid, profile, viewers);
     const rejoinMs = await correctness(browser, pages);
-    log({runtime, browser: browser.version(), playwright, node: process.version, cpu: os.cpus()[0].model,
+    const version = browser.version();
+    if (image) {
+      assert.deepEqual(errors, []);
+      await browser.close();
+      browser = null;
+      server.stdin.end();
+      assert.deepEqual(await exit, [0, null]);
+    }
+    log({runtime, profile, browser: version, playwright, node: process.version, cpu: os.cpus()[0].model,
       kernel: os.release(), samples, warmup, elapsedMs: ms(after.time - before.time),
       cpuMs: after.cpuMs - before.cpuMs, rssKiB: after.rssKiB, threads: after.threads,
       bytes: after.bytes - before.bytes, rejoinMs, errors, rows});
@@ -219,7 +232,6 @@ async function run() {
     clearTimeout(timeout);
     await browser?.close();
     if (server.exitCode === null && server.signalCode === null) {
-      const exit = once(server, 'exit');
       server.kill('SIGKILL');
       await exit;
     }

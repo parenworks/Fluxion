@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Build once on tmpfs. Each trial starts with a blank database and loopback.
+set -eu
+if (( $# == 0 )); then set -- sbcl --noinform --no-sysinit --no-userinit --non-interactive; fi
+bwrap --die-with-parent --unshare-net --ro-bind / / --dev /dev --proc /proc \
+  --tmpfs /tmp --setenv XDG_CACHE_HOME /tmp/cache bash -seu -- "$@" <<'SCRIPT'
+mkdir /tmp/images /tmp/cache
+export FX_SBCL="${SBCL:-$(command -v sbcl)}"
+init=(--eval '(require :asdf)' --eval '(push (truename "./") asdf:*central-registry*)')
+# Warm the shared compiler cache; generate the browser asset in a separate process.
+"$@" "${init[@]}" \
+  --eval '(mapc (function asdf:load-system) (quote (:fluxion :fluxion/client :fluxion/db-sqlite)))' \
+  --eval '(fluxion.client:build-client :output-path #p"/tmp/images/fluxion.js")' >&2
+for kind in core executable compressed clean; do
+  FX_IMAGE="$kind" "$@" "${init[@]}" \
+    --eval '(mapc (function asdf:load-system) (quote (:fluxion/woo :fluxion/db-sqlite)))' \
+    --load tools/compare/board.lisp --load tools/compare/save-board.lisp >&2
+done
+variants=(development prebuilt core executable compressed clean)
+for ((round=0; round<${ROUNDS:-6}; round++)); do
+  for ((i=0; i<${#variants[@]}; i++)); do
+    kind=${variants[(i+round)%${#variants[@]}]}
+    echo "Running $kind, round $((round+1))" >&2
+    FX_IMAGE="$kind" bwrap --die-with-parent --unshare-net --ro-bind / / --dev /dev --proc /proc \
+      --tmpfs /tmp --ro-bind /tmp/images /tmp/images --bind /tmp/cache /tmp/cache \
+      --setenv XDG_CONFIG_HOME /tmp/config \
+      node tools/compare/measure.cjs fluxion-compact "${VIEWERS:-6}" "$((round+1))" "$@"
+  done
+done
+SCRIPT

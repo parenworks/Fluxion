@@ -96,14 +96,32 @@ saving an image with a sleep loop does not implement graceful shutdown.
 
 ### SBCL
 
+Build the browser asset in a separate Lisp process with
+`(fluxion.client:build-client :output-path #p"dist/static/fluxion.js")`.
+In a fresh build process, load the application and the chosen transport,
+not `fluxion/client` or the examples. Save **before** opening a database,
+creating sessions or starting worker threads. At restart, read service
+configuration, connect to the database, create the app with an explicit
+`:static-dir` and start the listener. Avoid ASDF-relative paths at runtime
+if the deployment won't contain the checkout.
+
 ```lisp
 (sb-ext:save-lisp-and-die "my-app"
   :toplevel (lambda ()
               (my-app:start :port 5000)
               (loop (sleep 3600)))
-  :executable t
-  :compression t)
+  :executable t)
 ```
+
+An executable includes the SBCL runtime, not all native dependencies or
+static files. A separate core instead needs a matching SBCL runtime.
+Check the dynamic libraries on the target host, including those loaded
+at runtime through CFFI. Compression (`:compression t` on a supporting
+SBCL) optimises file size, not necessarily startup or RAM. Compare the
+[board measurements](BENCHMARKS.md#p32e-production-images) before choosing.
+The [image fixture](tools/compare/save-board.lisp) also tries clearing
+ASDF registrations; avoid this in applications that need runtime system
+discovery. It is not required to run without the source tree.
 
 ### CCL
 
