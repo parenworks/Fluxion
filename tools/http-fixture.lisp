@@ -58,12 +58,24 @@
       (incf (revision board))
       (push-component-patch session board))))
 
+(defun reader-probe (app command)
+  ;; Identify a single fixture client, not a cookie or public HTTP route.
+  (let* ((id (parse-integer command :start (1+ (position #\Space command))))
+         (session (find id (sessions app)
+                        :key (lambda (s) (serial (session-component s "meter"))))))
+    (assert session)
+    (if (alexandria:starts-with-subseq "stall " command)
+        (push-event session (make-patch-event "#slow" (make-string (* 8 1024 1024)
+                                                                   :initial-element #\x)))
+        (push-events session (make-list 1025 :initial-element (make-remove-event "#stale"))))))
+
 (defun report (app)
-  (format t "~&BENCH ~D ~D ~D ~D ~D ~D ~D ~D~%"
+  (format t "~&BENCH ~D ~D ~D ~D ~D ~D ~D ~D ~D~%"
           (sb-posix:getpid) (get-internal-run-time) sb-ext:*gc-run-time*
           (sb-ext:get-bytes-consed) (sb-kernel:dynamic-usage)
           (server:app-session-count app) (server:app-sse-connection-count app)
-          (count "fluxion-sse-writer" (bt:all-threads) :test #'equal :key #'bt:thread-name))
+          (count "fluxion-sse-writer" (bt:all-threads) :test #'equal :key #'bt:thread-name)
+          (count "fluxion-sse-worker" (bt:all-threads) :test #'equal :key #'bt:thread-name))
   (finish-output))
 
 (defun configured-limit (name)
@@ -74,6 +86,8 @@
        (scope (find (uiop:getenv "FX_SCOPE") '(:shared :session) :test #'string-equal))
        (app (make-fluxion-app :port 24002 :server server :reactive-scope scope :request-log nil
                               :max-streams (configured-limit "FX_MAX_STREAMS")
+                              :woo-http-workers (configured-limit "FX_HTTP_WORKERS")
+                              :woo-stream-workers (or (configured-limit "FX_STREAM_WORKERS") 2)
                               :listen-backlog (configured-limit "FX_BACKLOG")
                               :max-thread-count (configured-limit "FX_THREADS")
                               :max-accept-count (configured-limit "FX_ACCEPTS"))))
@@ -89,6 +103,9 @@
                      (broadcast app)
                      (progn
                        (cond ((equal command "collect") (sb-ext:gc :full t))
+                             ((or (alexandria:starts-with-subseq "stall " command)
+                                  (alexandria:starts-with-subseq "overflow " command))
+                              (reader-probe app command))
                              ((equal command "reap")
                               ;; Age only fixture sessions, then use the real reaper.
                               (dolist (session (sessions app))

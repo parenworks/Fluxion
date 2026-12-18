@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const {spawn} = require('node:child_process');
 const {once} = require('node:events');
 const fs = require('node:fs');
-const http = require('node:http');
+const http = process.env.FX_CADDY ? require('node:https') : require('node:http');
 const os = require('node:os');
 const {createHistogram, performance} = require('node:perf_hooks');
 const {createInterface} = require('node:readline');
@@ -32,8 +32,8 @@ async function control(command) {
     const {value, done} = await lines.next();
     assert(!done, 'fixture exited unexpectedly');
     if (!value.startsWith('BENCH ')) continue;
-    const [, pid, cpu, gc, allocated, heap, sessions, streams, writers] = value.split(' ').map(Number);
-    return {pid, cpu, gc, allocated, heap, sessions, streams, writers};
+    const [, pid, cpu, gc, allocated, heap, sessions, streams, writers, streamWorkers] = value.split(' ').map(Number);
+    return {pid, cpu, gc, allocated, heap, sessions, streams, writers, streamWorkers};
   }
 }
 
@@ -47,8 +47,8 @@ async function sample(command = 'sample') {
     fds: fs.readdirSync(`${dir}/fd`).length, driver: process.cpuUsage(), at: now()};
 }
 
-function resources({heap, sessions, streams, writers, rssKiB, threads, fds}) {
-  return {heap, sessions, streams, writers, rssKiB, threads, fds};
+function resources({heap, sessions, streams, writers, streamWorkers, rssKiB, threads, fds}) {
+  return {heap, sessions, streams, writers, streamWorkers, rssKiB, threads, fds};
 }
 
 function costs(a, b) {
@@ -69,7 +69,9 @@ function summary(hist, ms) {
     p50: percentile(50), p95: percentile(95), p99: percentile(99), max: round(hist.max / 1e6)};
 }
 
-const endpoint = {host: '127.0.0.1', port: 24002};
+const endpoint = process.env.FX_CADDY
+  ? {host: '127.0.0.1', port: 24443, ca: fs.readFileSync('/tmp/test.crt')}
+  : {host: '127.0.0.1', port: 24002};
 function request(user, path) {
   const post = path === '/action/meter/advance';
   const headers = user.cookie ? {cookie: user.cookie} : {};
@@ -237,6 +239,52 @@ async function checkAdmission(users, workers) {
     admitted: full.sse_admitted, rejected: full.sse_rejected, available: full.sse_available});
 }
 
+async function waitForHealth(predicate, message, timeout = 10000) {
+  const until = now() + timeout;
+  do {
+    const state = await health();
+    if (predicate(state)) return state;
+    await sleep(50);
+  } while (now() < until);
+  throw new Error(message);
+}
+
+async function slowReader([slow, ...peers]) {
+  assert(server === 'woo' && peers.length > 0, 'slow reader requires Woo and at least two clients');
+  const start = await health();
+  // The async iterator stops pulling until next() is called. Fill the
+  // transport first, then overrun the bounded queue behind that write.
+  await control(`stall ${slow.id}`);
+  await waitForHealth(s => s.sse_write_stalls > start.sse_write_stalls, 'no partial write');
+  await control(`overflow ${slow.id}`);
+  const peersHist = createHistogram();
+  await publish(peers, peersHist);
+  slow.board++;
+  const stalled = await health();
+  assert.equal(stalled.sse_overflows, start.sse_overflows + 1);
+  const large = await next(slow, 'patch');
+  assert.equal(large.selector, '#slow');
+  assert.equal(large.fragment.length, 8 * 1024 * 1024);
+  await next(slow, 'cursor');
+  const sync = await next(slow, 'sync');
+  assert.equal(sync.reason, 'overflow');
+  checkBoard(slow, sync.patches[0]);
+  slow.cursor = sync.revision;
+  await publish([slow, ...peers], createHistogram());
+
+  // A permanently paused client must surrender its slot without needing
+  // to read. Disable the driver's own timeout to exercise the server timer.
+  slow.stream.socket.setTimeout(0);
+  await control(`stall ${slow.id}`);
+  const begin = now();
+  const end = await waitForHealth(s => s.sse_write_timeouts > start.sse_write_timeouts,
+    'stalled socket not released', 25000);
+  assert.equal(end.sse_admitted, peers.length);
+  await publish(peers, peersHist);
+  log('slow-reader', {peers: peers.length, deliveries: peersHist.count,
+    recovery: sync.reason, timeoutMs: round(now() - begin), admitted: end.sse_admitted});
+}
+
 async function publish(users, hist) {
   const start = now();
   child.stdin.write('publish\n');
@@ -277,6 +325,11 @@ async function streams(users, workers, baseline) {
   const opened = summary(hist, now() - start);
   const idle = await sample('collect');
   assert.equal(idle.streams, users.length);
+  if (server === 'woo') {
+    assert.equal(idle.writers, 0);
+    assert.equal(idle.streamWorkers, Number(process.env.FX_STREAM_WORKERS || 2));
+    assert.equal(idle.threads, baseline.threads);
+  }
   log('open', {...opened, ...resources(idle), before: resources(baseline),
     rssKiBPerStream: round((idle.rssKiB - baseline.rssKiB) / users.length)});
   if (users.length === Math.max(...levels)) {
@@ -308,6 +361,7 @@ async function streams(users, workers, baseline) {
   }
   // The refusal probe creates one extra session, so keep it out of timed waves.
   if (users.length === Number(process.env.FX_MAX_STREAMS)) await checkAdmission(users, workers);
+  if (process.env.FX_SLOW_READER === '1') await slowReader(users);
   const end = now();
   for (const u of users) u.stream.destroy();
   await drive(workers, false, 0);
@@ -336,16 +390,21 @@ async function run() {
   let capacity;
   for (;;) {
     try {
-      const {sse_limit, listen_backlog, max_thread_count, max_accept_count} = await health();
-      capacity = {sse_limit, listen_backlog, max_thread_count, max_accept_count};
+      const {sse_limit, listen_backlog, max_thread_count, max_accept_count,
+        woo_stream_workers, woo_http_workers} = await health();
+      capacity = {sse_limit, listen_backlog, max_thread_count, max_accept_count,
+        woo_stream_workers, woo_http_workers};
       break;
     } catch (error) {
-      if (error.code !== 'ECONNREFUSED' || now() - started > 90000) throw error;
+      const starting = error.code === 'ECONNREFUSED' ||
+        (process.env.FX_CADDY && error.message === '/health: HTTP 502');
+      if (!starting || now() - started > 90000) throw error;
       await sleep(25);
     }
   }
   const ready = await sample('collect');
   log('ready', {startupMs: round(now() - started), ...resources(ready), levels, seconds, waves, soak, drivers, capacity,
+    transport: process.env.FX_CADDY ? 'caddy-https' : 'direct',
     cpu: os.cpus()[0].model, linux: os.release(), node: process.version});
   for (const n of levels) {
     const empty = await sample('collect');
@@ -363,7 +422,7 @@ async function run() {
     }
     // Release HTTP sockets before measuring incremental stream resources.
     await drive(workers, false, 0);
-    await sleep(200);
+    await sleep(process.env.FX_CADDY ? 500 : 200);
     const mounted = await sample('collect');
     assert.equal(mounted.sessions, n);
     log('mounted', {...resources(mounted), heapBytesPerSession: round((mounted.heap - empty.heap) / n)});

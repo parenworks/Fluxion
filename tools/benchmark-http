@@ -6,9 +6,34 @@ for server in ${SERVERS:-woo hunchentoot}; do
   for scope in ${SCOPES:-shared session}; do
     FX_SERVER="$server" FX_SCOPE="$scope" \
       bwrap --die-with-parent --unshare-net --ro-bind / / --dev /dev --proc /proc \
-        --tmpfs /tmp --setenv XDG_CACHE_HOME /tmp/cache \
-        node tools/benchmark-http.cjs "$@" --eval '(require :asdf)' \
-          --eval '(push (truename "./") asdf:*central-registry*)' \
-          --eval '(asdf:load-system "fluxion")' --load tools/http-fixture.lisp
+        --tmpfs /tmp --setenv XDG_CACHE_HOME /tmp/cache bash -seu -- "$@" <<'SCRIPT'
+if [[ -n ${FX_CADDY:-} ]]; then
+  # The certificate, key and Caddy state exist only in this private tmpfs.
+  export XDG_DATA_HOME=/tmp/data XDG_CONFIG_HOME=/tmp/config
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 \
+    -subj /CN=127.0.0.1 -addext subjectAltName=IP:127.0.0.1 \
+    -keyout /tmp/test.key -out /tmp/test.crt
+  cat > /tmp/Caddyfile <<'CADDY'
+{
+  admin off
+  auto_https off
+}
+https://127.0.0.1:24443 {
+  tls /tmp/test.crt /tmp/test.key
+  reverse_proxy 127.0.0.1:24002 {
+    transport http {
+      keepalive 100ms
+    }
+  }
+}
+CADDY
+  "$FX_CADDY" run --config /tmp/Caddyfile >&2 &
+  pid=$!
+  trap 'kill "$pid" 2>/dev/null || :; wait "$pid" || :' EXIT
+fi
+node tools/benchmark-http.cjs "$@" --eval '(require :asdf)' \
+  --eval '(push (truename "./") asdf:*central-registry*)' \
+  --eval '(asdf:load-system "fluxion")' --load tools/http-fixture.lisp
+SCRIPT
   done
 done

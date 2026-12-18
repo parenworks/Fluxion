@@ -16,12 +16,12 @@ exec bwrap --die-with-parent --unshare-net --ro-bind / / --dev /dev \
                                     :output t :error-output t)
                   (unless (loop repeat 100
                                 when (and (zerop (fluxion.server:app-sse-connection-count app))
-                                          (not (find "fluxion-sse-writer" (bt:all-threads)
-                                                     :key (function bt:thread-name)
-                                                     :test (function equal))))
+                                          (zerop (cdr (assoc :sse_admitted (fluxion.server:app-capacity app)))))
                                   return t
                                 do (sleep 0.1))
                     (error "~A did not release the browser streams" server)))
               (fluxion.examples.counter:stop-counter))
+            (assert (not (find "fluxion-sse-worker" (bt:all-threads)
+                               :key (function bt:thread-name) :test (function equal))))
             (assert (null (fluxion.cells:cell-watchers fluxion.examples.counter::*time-source*)))
             (format t "~&PASS ~A released clock subscriptions~%" server))'
