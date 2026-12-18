@@ -389,6 +389,7 @@ Slots:
 
 - **`components`** - Registry of global component instances, keyed by component-id.
 - **`component-factories`** - Factory functions keyed by component-id. Called to create per-session instances.
+- **`recovery-policies`**
 - **`actions`** - Registry of action handlers, keyed by URL path string.
 - **`sessions`** - Session store, keyed by session-id string.
 - **`session-lock`**
@@ -454,6 +455,7 @@ Slots:
 - **`last-accessed-at`** - Universal time of last request using this session.
 - **`event-queue`** - Event queue for persistent SSE push. Created on first /sse connect.
 - **`stream-lock`**
+- **`stream-revision`**
 - **`closed`**
 - **`csrf-token`** - Random token for CSRF protection. Validated on every POST.
 - **`user`** - Application-defined user data. NIL when not authenticated.
@@ -535,9 +537,11 @@ of SSE events to send, or write directly to an event stream.
 
 **`register-component (app component)`** - Register a global (shared) COMPONENT instance in APP.
 
-**`register-component-factory (app id factory-fn)`** - Register a factory function for per-session component creation.
+**`register-component-factory (app id factory-fn &key recover)`** - Register a factory function for per-session component creation.
 ID is the component-id string. FACTORY-FN is a function of zero arguments
-that returns a fresh component instance.
+that returns a fresh component instance. RECOVER defaults to NIL. Set it to
+T for a public recovery root, or a predicate of (component session) that
+authorizes sending its current render on stream open and overflow.
 
 **`remove-middleware (app name)`** - Remove middleware identified by NAME from APP.
 
@@ -674,10 +678,10 @@ Caches the raw body string on ENV so the stream only needs to be read once.
 
 **`patch (stream component &key (mode morph))`** - Convenience: render COMPONENT and write a patch event to STREAM.
 
-**`push-event (session event)`** - Push an SSE event to a session's persistent SSE connection.
-The event will be delivered to the browser via the EventSource stream.
+**`push-event (session event)`** - Publish one SSE event. Delivery is best effort, not a durable log.
 
-**`push-events (session events)`** - Push multiple SSE events to a session's persistent connection.
+**`push-events (session events)`** - Publish a batch to the current stream. Disconnected pushes advance the
+session cursor but are not retained for replay.
 
 **`reap-sessions (app)`** - Remove expired sessions from APP. Closes event queues so SSE
 threads unblock and terminate cleanly. Returns the number reaped.
@@ -2316,7 +2320,7 @@ These functions are available globally in the browser after loading the Fluxion 
 
 **`fluxionGetAllSignals()`**
 
-**`fluxionPost(url &optional body callback retried)`** - Send a POST request to URL with optional JSON BODY.
+**`fluxionPost(url &optional body callback)`** - Send a POST request to URL with optional JSON BODY.
 
 **`fluxionCollectParams(el)`** - Collect data-param-* attributes from EL into an object.
 

@@ -628,38 +628,46 @@ Every browser automatically opens an EventSource connection to `/sse`. The serve
 
 ### Example: live clock
 
-This is how the counter example pushes a ticking clock to all sessions from a background thread:
+In the [counter](examples/counter.lisp), the ticker writes the current time
+to one shared cell. Each mounted clock subscribes once:
 
 ```lisp
-(bordeaux-threads:make-thread
-  (lambda ()
-    (loop
-      (sleep 1)
-      (let ((now (multiple-value-bind (s min h) (get-decoded-time)
-                   (format nil "~2,'0D:~2,'0D:~2,'0D" h min s))))
-        (maphash (lambda (sid session)
-                   (declare (ignore sid))
-                   (let ((clock (fluxion.server:session-component session "server-clock")))
-                     (when clock
-                       (setf (clock-time clock) now)
-                       (fluxion.server:push-component-patch session clock))))
-                 (fluxion.server:app-sessions app))))))
+(defmethod fx:component-mounted ((clock server-clock) session)
+  (fx:make-effect (list *time-source*)
+                  (lambda (now)
+                    (setf (fx:cell-value (clock-cell clock)) now)
+                    (fx:push-component-patch session clock))
+                  :owner clock))
 ```
 
 The browser receives the SSE event and morphs the clock element. No polling, no WebSocket setup, no client code.
 
 ### Connection Recovery
 
-The SSE connection recovers automatically when it drops. The client uses exponential backoff with jitter:
+The client reconnects automatically. To also repair missed changes, opt
+in to a fresh render of a public session component:
+
+```lisp
+(fx:register-component-factory app "counter"
+  (lambda () (make-instance 'counter)) :recover t)
+```
+
+For private components use an authorization predicate instead. Only
+register roots whose full HTML the session may receive. Reconciliation
+restores state, not a history of events. A lost POST response never causes
+an automatic resubmission. See [recovery and drafts](GUIDE.md#recovery-and-drafts).
+
+The client uses exponential backoff with jitter:
 
 - **First retry** at ~1 second
 - **Doubles each attempt** up to a 30 second cap
 - **Jitter** prevents multiple tabs from reconnecting in sync
 - **Visual banner** shows connection status (amber while reconnecting, green flash on success)
 - **Manual reconnect** button appears after 50 failed attempts
-- **Backoff resets** immediately when the connection succeeds
+- **Backoff resets** when the browser processes the synchronization frame
 
-No configuration needed. The reconnect logic is built into the client runtime. Behind a reverse proxy (Caddy, nginx), make sure SSE responses are not buffered - the server sends `X-Accel-Buffering: no` to handle nginx automatically.
+Rebuild `fluxion.js` with the server. Behind a reverse proxy (Caddy, nginx),
+make sure SSE responses are not buffered and query strings reach the app.
 
 ## DOM Morphing
 

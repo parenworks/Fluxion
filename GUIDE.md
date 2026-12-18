@@ -217,7 +217,9 @@ Use `component-connected` to push the current state when the browser establishes
   (fluxion.server:push-component-patch session f))
 ```
 
-This ensures the client always has current state after a reconnect, even if updates were missed while disconnected.
+This hook is useful for connection-specific initialization. For automatic
+repair after a dropped update, use [recovery roots](#recovery-and-drafts)
+instead of also pushing the same content here.
 
 ---
 
@@ -506,17 +508,67 @@ This produces a single binary with no runtime dependencies (except libev if usin
 Understanding the SSE connection flow:
 
 1. Browser loads the page (GET request creates a session)
-2. Client runtime opens `EventSource` to `/sse`
-3. Server associates the SSE stream with the session
-4. Server pushes events through the stream (patches, signals, scripts, redirects)
-5. Client applies patches via DOM morphing
-6. If the connection drops, the client reconnects with exponential backoff
+2. Client runtime opens `EventSource` to `/sse?sync=1&since=` with the session cookie
+3. Server installs the new queue, closes the previous one and calls `component-connected`
+4. Client applies a `fluxion-sync` frame containing authorized recovery roots
+5. Server pushes normal events and sends a `fluxion-cursor` after each batch
+6. On disconnect, the client reconnects with its last processed cursor and exponential backoff
 
 **Backoff schedule:** 1s → 2s → 4s → 8s → 16s → 30s (cap). Jitter prevents multiple tabs from reconnecting simultaneously. After 50 failed attempts, a manual reconnect button appears.
 
 **Server keepalive:** An idle stream sends an SSE comment (`: keepalive`) after at most five seconds of queue wait, or sooner for short session TTLs.
 
 **Session expiry:** Requests and active SSE streams refresh the session. An idle tab with a working stream can keep a session alive. After disconnect, normal expiry and reaping apply.
+
+### Recovery and drafts
+
+Choose non-overlapping session components with stable DOM IDs. Render each
+root on the page first. Recovery morphs existing elements; it is not a
+router and cannot create a missing page. For a private board:
+
+```lisp
+(fx:register-component-factory app "board"
+  (lambda () (make-instance 'board :id "board"))
+  :recover (lambda (board session)
+             (and (fx:authenticated-p session)
+                  (may-view-board-p session board))))
+```
+
+`may-view-board-p` is your access check. The predicate runs on each
+snapshot, including overflow. Omitting `:recover` opts out. `:recover t`
+always sends the render, **even if the browser has no matching element**.
+Do not use it for content gated by routing or a permission check. Returning
+NIL withholds a render; it does not erase an old view or authorize actions.
+
+The runtime asks for current state on every stream open, even if the cursor
+matches: not every model change produces a push. A bounded queue that loses
+events drops the incomplete batch and sends a fresh snapshot instead.
+Unregistered UI, signals and discrete events are not reconstructed.
+Model a feed as a renderable current window of records, not a series of
+append commands that must all arrive. Keep application event IDs separate
+from the transient stream cursor.
+
+For a local text draft, put a stable, unique key on an input inside the
+root. Include the record identity so different records never share a draft:
+
+```html
+<input type="text" data-fluxion-draft="task-42-title" value="Buy coffee">
+```
+
+On morph, Fluxion restores edits that differ from the field's default value,
+including after blur. It preserves focus and selection for a focused draft.
+This supports text inputs and textareas, not passwords, hidden fields,
+other control types, `replace`/`inner` patches or page reloads. Remove or
+change the key when the edit is accepted or intentionally discarded.
+Drafts stay in the DOM, not browser storage.
+
+If the browser receives no response to a POST, the outcome is unknown.
+Fluxion shows a warning and resynchronizes, never automatically repeating
+the action. Use application idempotency keys for operations that must
+survive manual retries. When the session is missing, the browser shows an
+expiry notice and stops reconnecting so the user can copy unsaved text.
+Only one active stream per session is supported; two tabs sharing a cookie
+are not independent subscribers.
 
 ---
 

@@ -202,6 +202,33 @@ queue and wakes the worker. An acknowledgement means the writer accepted
 the chunk, not that the browser applied it. Hunchentoot writes inline on
 the request thread. See [[file:src/woo-stream.lisp][Woo integration]] and [[file:tools/browser.cjs][browser checks]].
 
+** Stream recovery
+
+The runtime requests =/sse?sync=1&since=N= (empty cursor on first open).
+Unversioned =/sse= retains the original event protocol. A session's volatile
+revision advances on push, even without a reader, and on successful POST
+responses in apps with recovery policies. It is neither a durable database
+revision nor a total order of application writes.
+
+Publication and queue replacement share the session stream lock. Install
+the new queue before rendering. Under the queue lock, drain events together
+with the final revision and a reset-on-drain overflow flag. Never render
+or perform I/O under either lock. Normal batches retain application event
+IDs and end with =fluxion-cursor=. On overflow, discard the incomplete
+batch rather than applying stale relative updates to a fresh view.
+
+=fluxion-sync= carries current authorized morph patches, a revision and
+one of =initial=, =reconnect=, =gap= or =overflow=. The browser advances
+only after applying the frame. If a later =X-Fluxion-Revision= POST result
+has already arrived on a separate connection, request a new render rather
+than undoing the edit. Ignore callbacks from replaced EventSources. A
+missing session produces =fluxion-expired=, not a replacement identity.
+
+This repairs current state for opted-in components. It is not an atomic
+multi-component snapshot, multi-tab fan-out, offline editing or replay.
+Applications must still coordinate concurrent writes and persist business
+events. See [[file:GUIDE.md][the guide]] and [[file:tools/browser-fixture.lisp][the isolated browser fixture]].
+
 * Compatibility and release gates
 
 | Gate | Evidence required |
@@ -250,9 +277,9 @@ describe in-process graphs, not end-to-end throughput.
 - Review the single-write behaviour change and deploy Strata's companion
   change with this framework version. The old database branch's literal
   keys are no longer the implicit default.
-- Check long-lived browser reconnects, client recovery after a missed
-  patch, and resource use under many concurrent sessions. The browser
-  check exercises a live connection, not an outage.
+- The browser check covers a forced outage, a delayed snapshot, queue
+  overflow and a lost action response. Still measure reconnect storms
+  and resource use under sustained concurrent load.
 - Measure independent sessions over HTTP under sustained load before
   considering a change to the shared graph default.
   Compare equivalent end-to-end applications before making performance

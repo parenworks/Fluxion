@@ -19,9 +19,11 @@ Implemented on the integration branch. See [[file:LATTICE.org::*Effect delivery]
 [[file:examples/counter.lisp][owned clock subscription]]. Verified repeated mount, reconnect, expiry,
 failed mount, worker cleanup and application stop on live sessions.
 
-** TODO Browser reconnection and missed-update recovery
-Disconnect a real browser mid-update, change server state, then reconnect.
-Verify the DOM converges without duplicate actions or missing changes.
+** DONE Browser reconnection and missed-update recovery
+Opt-in recovery roots, stream revisions and keyed text drafts on the
+integration branch. [[file:tools/browser.cjs][Chromium checks]] cover offline edits, delayed snapshots,
+queue overflow, expiry and a lost POST response on both servers.
+This is state reconciliation, not durable replay.
 
 ** TODO Concurrent user and sustained-load benchmarking
 Publish reproducible workloads, latency distributions, throughput, memory

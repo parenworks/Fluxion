@@ -30,8 +30,9 @@ needs a local-first design beyond the current server-owned model.
 
 Today the [[file:examples/counter.lisp][counter]] demonstrates local state and live patches. [[file:GUIDE.md][The guide]]
 describes transactions and storage. The clock now uses a component-owned
-effect. Automatic projection invalidation, missed-update repair and causal
-tracing are still proposed. A database commit does not guarantee delivery to a tab.
+effect. Opted-in components can recover missed state after a disconnect.
+Automatic projection invalidation and causal tracing are still proposed.
+A database commit does not guarantee delivery to a tab.
 
 * Release exercises
 
@@ -86,10 +87,11 @@ workload. Report where a simpler alternative wins.
 
 * Next implementation decision
 
-Effect ownership is implemented on the integration branch. The next test
-is a gap in delivery: disconnect Bob, change a task twice, then reconnect.
-Prove convergence against the current board without replaying a command,
-discarding his draft or registering another subscription. A successful
-connection alone is insufficient.
+The counter now exercises a real disconnect, two missed changes, a local
+draft and an action whose response is lost. Repeat that exercise under
+sustained load: how long until the last browser agrees with the server?
+Measure tail latency, errors, queue overflow, resident memory and threads
+before, during and after a wave of reconnects. The full collaborative
+board and conflict resolution remain separate release exercises.
 Generate a project only after the hand-written path is worth repeating.
 See [[file:ROADMAP.org][the roadmap]] for dependencies and status.

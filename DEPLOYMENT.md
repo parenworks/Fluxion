@@ -380,7 +380,9 @@ Disable with `:request-log nil` if you handle logging elsewhere.
 - [ ] Application runs as a systemd service with `Restart=always`
 - [ ] Health check configured: `curl http://localhost:5000/health`
 - [ ] Request logs piped to a file or log aggregator
-- [ ] Test SSE by opening the browser console and checking for `EventSource` connection
+- [ ] Deploy the matching generated `fluxion.js` and invalidate cached old copies.
+- [ ] Preserve `/sse` query strings, session cookies and `X-Fluxion-Revision` through the proxy.
+- [ ] Verify repeated patches, then disconnect, change server state and confirm opted-in roots catch up without a reload.
 - [ ] Database configured (if using fluxion/db) with appropriate credentials
 - [ ] Database file/directory writable and backed up (SQLite) or connection pool configured (PostgreSQL)
 - [ ] `fluxion.user:setup` and `fluxion.ban:setup` called at startup (if using those systems)
