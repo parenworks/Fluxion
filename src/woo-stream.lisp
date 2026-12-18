@@ -1,61 +1,164 @@
-;;;; Woo's Clack writer touches libev even after a successful socket write.
-;;;; Only ev_async_send may cross from the SSE worker into the socket loop.
+;;;; Woo owns the socket and both watchers. Workers only prepare SSE data
+;;;; and signal ev_async_send. They never wait for a client to read it.
 
 (in-package #:fluxion.server)
+
+(defstruct stream-pool
+  (lock (bt:make-lock "fluxion-stream-pool"))
+  (ready (bt:make-semaphore))
+  (jobs (make-array 4096 :initial-element nil))
+  (head 0)
+  (count 0)
+  workers)
+
+(defun submit-stream-job (pool job)
+  (bt:with-lock-held ((stream-pool-lock pool))
+    (let ((jobs (stream-pool-jobs pool)))
+      (when (and jobs (< (stream-pool-count pool) (length jobs)))
+        (setf (aref jobs (mod (+ (stream-pool-head pool) (stream-pool-count pool))
+                              (length jobs))) job)
+        (incf (stream-pool-count pool))
+        (bt:signal-semaphore (stream-pool-ready pool))
+        t))))
+
+(defun next-stream-job (pool)
+  (bt:wait-on-semaphore (stream-pool-ready pool))
+  (bt:with-lock-held ((stream-pool-lock pool))
+    (let ((jobs (stream-pool-jobs pool))
+          (i (stream-pool-head pool)))
+      (when jobs
+        (prog1 (aref jobs i)
+          (setf (aref jobs i) nil
+                (stream-pool-head pool) (mod (1+ i) (length jobs)))
+          (decf (stream-pool-count pool)))))))
+
+(defun stop-stream-pool (app)
+  (let ((pool (app-stream-pool app)))
+    (when pool
+      (setf (app-stream-pool app) nil)
+      (bt:with-lock-held ((stream-pool-lock pool))
+        (setf (stream-pool-jobs pool) nil))
+      ;; A user render already in progress may finish after shutdown. It
+      ;; cannot submit to the next generation's pool or a freed watcher.
+      (when (stream-pool-workers pool)
+        (bt:signal-semaphore (stream-pool-ready pool)
+                             :count (length (stream-pool-workers pool)))))))
+
+(defun start-stream-pool (app)
+  (let ((pool (make-stream-pool)))
+    (setf (app-stream-pool app) pool)
+    (loop repeat (app-woo-stream-workers app) do
+      (push (bt:make-thread
+             (lambda () (loop for job = (next-stream-job pool) while job do (funcall job)))
+             :name "fluxion-sse-worker")
+            (stream-pool-workers pool)))))
 
 (cffi:defcallback woo-stream-ready :void ((loop :pointer) (watcher :pointer) (events :int))
   (declare (ignore loop events))
   ;; Woo's per-loop callback table uses non-negative keys for listener fds.
-  (let ((send (woo.ev.event-loop:callbacks (- (cffi:pointer-address watcher)))))
-    (when send (funcall send))))
+  (let ((callback (woo.ev.event-loop:callbacks (- (cffi:pointer-address watcher)))))
+    (when callback (funcall callback))))
 
-(defun start-woo-stream (socket queue writer serve)
-  "Run SERVE off-loop, handing one chunk at a time to the owning Woo loop."
-  (let* ((loop woo.ev:*evloop*)
+(defun start-woo-stream (app socket queue writer prepare initial-p period)
+  "One outstanding job or write per stream. PREPARE returns a complete SSE batch."
+  (let* ((pool (app-stream-pool app))
+         (budget (app-stream-budget app))
+         (loop woo.ev:*evloop*)
          (previous (woo.ev:socket-close-cb socket))
-         (lock (bt:make-lock "fluxion-woo-stream"))
-         (ack (bt:make-semaphore))
-         (chunk nil)
          (watcher (cffi:foreign-alloc '(:struct lev:ev-async)))
-         (key (- (cffi:pointer-address watcher))))
-    (labels ((dispose ()
-               ;; Socket closure, an explicit stream end and server shutdown
-               ;; all reach here on the owner thread. Fence off further sends.
-               (bt:with-lock-held (lock)
-                 (when watcher
-                   (lev:ev-async-stop loop watcher)
-                   (woo.ev.event-loop:remove-callbacks key)
-                   (cffi:foreign-free watcher)
-                   (setf watcher nil)
-                   (when (woo.ev:socket-open-p socket)
-                     (setf (woo.ev:socket-close-cb socket) previous))
-                   (close-event-queue queue)
-                   (bt:signal-semaphore ack))))
-             (deliver ()
-               ;; Never hold LOCK across a write: it can close the socket.
-               (let ((data (bt:with-lock-held (lock) chunk)))
-                 (handler-case
-                     (if data
-                         (progn (funcall writer data) (bt:signal-semaphore ack))
-                         (progn (funcall writer nil :close t) (dispose)))
-                   (error ()
-                     (ignore-errors (woo.ev:close-socket socket))
-                     (dispose)))))
-             (submit (data &key close)
-               (bt:with-lock-held (lock)
-                 (unless watcher (return-from submit nil))
-                 (setf chunk (unless close data))
-                 (lev:ev-async-send loop watcher))
-               (bt:wait-on-semaphore ack)))
+         (timer (cffi:foreign-alloc '(:struct lev:ev-timer)))
+         (key (- (cffi:pointer-address watcher)))
+         (timer-key (- (cffi:pointer-address timer)))
+         (busy nil)
+         (chunk nil)
+         (blocked-at nil))
+    (labels
+        ((dispose ()
+           ;; Owner loop only. Stop future async sends before freeing memory.
+           (bt:with-lock-held ((eq-lock queue))
+             (when watcher
+               (setf (eq-notify queue) nil)
+               (lev:ev-async-stop loop watcher)
+               (lev:ev-timer-stop loop timer)
+               (woo.ev.event-loop:remove-callbacks key)
+               (woo.ev.event-loop:remove-callbacks timer-key)
+               (cffi:foreign-free watcher)
+               (cffi:foreign-free timer)
+               (setf watcher nil)
+               (when (woo.ev:socket-open-p socket)
+                 (setf (woo.ev:socket-close-cb socket) previous))))
+           (close-event-queue queue))
+         (abort-stream ()
+           (ignore-errors (woo.ev:close-socket socket))
+           (dispose))
+         (encode ()
+           ;; No queue or pool lock around rendering or session storage.
+           (handler-case
+               (unless (eq-closed-p queue)
+                 (let ((data (funcall prepare)))
+                   (bt:with-lock-held ((eq-lock queue))
+                     (when watcher
+                       (setf chunk data)
+                       (lev:ev-async-send loop watcher)))))
+             (error (e)
+               (close-event-queue queue)
+               (when (app-request-log app)
+                 (format *error-output* "~&Fluxion stream stopped: ~A~%" e)))))
+         (schedule ()
+           ;; Under EQ-LOCK. The close signal also interrupts a stalled write.
+           (cond ((eq-closed-p queue) (lev:ev-async-send loop watcher))
+                 ((not busy)
+                  (setf busy t)
+                  (unless (and pool (submit-stream-job pool #'encode))
+                    (bt:with-lock-held ((stream-budget-lock budget))
+                      (incf (stream-budget-saturated budget)))
+                    ;; A NIL batch terminates the stream on the owning loop.
+                    (lev:ev-async-send loop watcher)))))
+         (written ()
+           (setf blocked-at nil)
+           (bt:with-lock-held ((eq-lock queue))
+             (setf busy nil)
+             (when (and watcher (or (eq-events queue) (eq-closed-p queue)))
+               (schedule))))
+         (deliver ()
+           (handler-case
+               (let ((data (bt:with-lock-held ((eq-lock queue))
+                             (unless (eq-closed-p queue) (shiftf chunk nil)))))
+                 (cond
+                   ((null data)
+                    (if blocked-at
+                        (abort-stream)
+                        (progn (funcall writer nil :close t) (dispose))))
+                   (t
+                    (funcall writer data)
+                    ;; A partial write leaves bytes in Woo's buffer. Do not
+                    ;; drain more events until Woo reports completion.
+                    (when (and watcher (woo.ev:socket-open-p socket))
+                      (if (woo.ev.socket::buffer-empty-p socket)
+                          (written)
+                          (progn
+                            (setf blocked-at (lev:ev-now loop))
+                            (bt:with-lock-held ((stream-budget-lock budget))
+                              (incf (stream-budget-stalls budget)))
+                            (clack.socket:flush-socket-buffer socket :callback #'written)))))))
+             (error () (abort-stream))))
+         (tick ()
+           (cond ((and blocked-at (>= (- (lev:ev-now loop) blocked-at) 15))
+                  (bt:with-lock-held ((stream-budget-lock budget))
+                    (incf (stream-budget-timeouts budget)))
+                  (abort-stream))
+                 (t (bt:with-lock-held ((eq-lock queue)) (schedule))))))
       (lev:ev-async-init watcher 'woo-stream-ready)
+      (lev:ev-timer-init timer 'woo-stream-ready period period)
       (setf (woo.ev.event-loop:callbacks key) #'deliver
+            (woo.ev.event-loop:callbacks timer-key) #'tick
             (woo.ev:socket-close-cb socket)
             (lambda (closed)
               (dispose)
               (when previous (funcall previous closed))))
       (lev:ev-async-start loop watcher)
-      (handler-case
-          (bt:make-thread (lambda () (funcall serve #'submit)) :name "fluxion-sse-writer")
-        (error (e)
-          (dispose)
-          (error e))))))
+      (lev:ev-timer-start loop timer)
+      (bt:with-lock-held ((eq-lock queue))
+        (setf (eq-notify queue) #'schedule)
+        (when (or initial-p (eq-events queue) (eq-closed-p queue))
+          (schedule))))))

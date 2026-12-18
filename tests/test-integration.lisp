@@ -112,6 +112,34 @@
 ;;; Tests
 ;;; -------------------------------------------------------
 
+(test integration-independent-listeners
+  "Settings must reach the actual listeners, not only their health reports."
+  (flet ((boot (backlog workers)
+           (let ((app (fx:make-fluxion-app
+                       :server :hunchentoot :port (find-free-port) :request-log nil
+                       :max-streams 1 :listen-backlog backlog
+                       :max-thread-count workers :max-accept-count (+ workers 3))))
+             (fx:start app nil :debug nil)))
+         (check-listener (app backlog workers)
+           (let* ((acceptor (clack.handler::handler-acceptor (fx:app-handler app)))
+                  (tasks (hunchentoot::acceptor-taskmaster acceptor)))
+             (is (= backlog (hunchentoot:acceptor-listen-backlog acceptor)))
+             (is (= workers (hunchentoot:taskmaster-max-thread-count tasks)))
+             (is (= (+ workers 3) (hunchentoot::taskmaster-max-accept-count tasks)))
+             (is (= 200 (nth-value 1 (dex:get
+                                      (format nil "http://127.0.0.1:~D/health"
+                                              (hunchentoot:acceptor-port acceptor))
+                                      :keep-alive nil)))))))
+    (let ((a (boot 256 5)) (b nil))
+      (unwind-protect
+           (progn
+             (setf b (boot 512 9))
+             (check-listener a 256 5)
+             (fx:stop a)
+             (check-listener b 512 9))
+        (fx:stop a)
+        (when b (fx:stop b))))))
+
 (test integration-health-endpoint
   "GET /health returns 200 with JSON containing status ok."
   (unwind-protect

@@ -51,6 +51,9 @@
    (session-generation :initform (gensym) :accessor app-session-generation)
    (stream-budget :initarg :stream-budget :initform (make-stream-budget)
                   :reader app-stream-budget)
+   (stream-pool :initform nil :accessor app-stream-pool)
+   (woo-http-workers :initarg :woo-http-workers :initform nil :reader app-woo-http-workers)
+   (woo-stream-workers :initarg :woo-stream-workers :initform 2 :reader app-woo-stream-workers)
    (listen-backlog :initarg :listen-backlog :initform nil :reader app-listen-backlog)
    (max-thread-count :initarg :max-thread-count :initform nil :reader app-max-thread-count)
    (max-accept-count :initarg :max-accept-count :initform nil :reader app-max-accept-count)
@@ -116,11 +119,14 @@
             (string-downcase (symbol-name (app-server app)))
             (hash-table-count (app-sessions app)))))
 
-(defun validate-capacity (server backlog threads accepts streams)
+(defun validate-capacity (server backlog threads accepts streams http-workers)
   (check-type backlog (or null (integer 1 *)))
   (check-type threads (or null (integer 1 *)))
   (check-type accepts (or null (integer 1 *)))
   (check-type streams (or null (integer 0 *)))
+  (check-type http-workers (or null (integer 1 *)))
+  (when (and http-workers (not (eq server :woo)))
+    (error ":WOO-HTTP-WORKERS requires Woo."))
   (when (and backlog (eq server :woo) (> backlog 128))
     (error "Woo supports :LISTEN-BACKLOG up to 128."))
   (when (or threads accepts)
@@ -136,6 +142,7 @@
 
 (defun make-fluxion-app (&key (port 5000) static-dir (session-ttl 3600)
                              max-streams listen-backlog max-thread-count max-accept-count
+                             woo-http-workers (woo-stream-workers 2)
                              (reactive-scope :shared)
                              (parameter-keys :keyword)
                              (session-store (make-instance 'memory-session-store))
@@ -145,6 +152,8 @@
 SERVER is the Clack backend: :woo (default) or :hunchentoot.
 Woo uses libev for async I/O. Install libev-dev to use it.
 MAX-STREAMS caps admitted SSE queues per app (NIL unlimited, 0 disabled).
+WOO-HTTP-WORKERS opts into parallel Woo request loops (NIL: backend default).
+WOO-STREAM-WORKERS sets the number of shared SSE formatting workers (default 2).
 LISTEN-BACKLOG is the requested TCP listen backlog (Woo: 1 to 128).
 MAX-THREAD-COUNT and MAX-ACCEPT-COUNT are paired Hunchentoot limits.
 Keep MAX-STREAMS below the worker count and the accept count above it.
@@ -156,7 +165,9 @@ PARAMETER-KEYS: :KEYWORD for legacy actions, :STRING for literal JSON keys.
 SESSION-PERSISTENCE :AUTOMATIC restores SESSION-STORE at startup, saves
 after request dispatch and collects expired records. Default :MANUAL.
 Middleware is added after creation via ADD-MIDDLEWARE."
-  (validate-capacity server listen-backlog max-thread-count max-accept-count max-streams)
+  (validate-capacity server listen-backlog max-thread-count max-accept-count max-streams
+                     woo-http-workers)
+  (check-type woo-stream-workers (integer 1 *))
   (check-type reactive-scope (member :shared :session))
   (check-type parameter-keys (member :keyword :string))
   (check-type session-persistence (member :manual :automatic))
@@ -164,6 +175,8 @@ Middleware is added after creation via ADD-MIDDLEWARE."
     (error "Automatic persistence requires a persistent session store."))
   (make-instance 'fluxion-app :port port :static-dir static-dir
                               :stream-budget (make-stream-budget :limit max-streams)
+                              :woo-http-workers woo-http-workers
+                              :woo-stream-workers woo-stream-workers
                               :listen-backlog listen-backlog
                               :max-thread-count max-thread-count
                               :max-accept-count max-accept-count
@@ -385,6 +398,14 @@ Missing limits use backend defaults. Counts are per app, not per process."
         `((:sse_admitted . ,used)
           (:sse_peak . ,(stream-budget-peak budget))
           (:sse_rejected . ,(stream-budget-rejected budget))
+          (:sse_overflows . ,(stream-budget-overflows budget))
+          ,@(when (app-woo-http-workers app)
+              `((:woo_http_workers . ,(app-woo-http-workers app))))
+          ,@(when (eq (app-server app) :woo)
+              `((:woo_stream_workers . ,(app-woo-stream-workers app))
+                (:sse_write_stalls . ,(stream-budget-stalls budget))
+                (:sse_write_timeouts . ,(stream-budget-timeouts budget))
+                (:sse_dispatch_full . ,(stream-budget-saturated budget))))
           ,@(when limit `((:sse_limit . ,limit) (:sse_available . ,(- limit used))))
           ,@(when (app-listen-backlog app) `((:listen_backlog . ,(app-listen-backlog app))))
           ,@(when (app-max-thread-count app)

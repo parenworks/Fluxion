@@ -79,19 +79,15 @@
   (when (event-retry event)
     (format stream "retry: ~A~%" (event-retry event)))
   (format stream "event: ~A~%" (event-type event))
-  ;; Encode the data payload as JSON, then write as SSE data lines.
-  ;; Each line of the JSON string becomes a separate data: line.
-  (let ((json-string (encode-json-data (event-data event))))
-    (loop for line in (split-lines json-string)
-          do (format stream "data: ~A~%" line)))
+  ;; Custom JSON encoders can emit multiple lines. Preserve the SSE prefix
+  ;; on each line without copying the payload into a list of substrings.
+  (loop with json = (encode-json-data (event-data event))
+        for start = 0 then (1+ end)
+        for end = (position #\Newline json :start start)
+        do (write-string "data: " stream)
+           (write-string json stream :start start :end end)
+           (terpri stream)
+        while end)
   ;; SSE events are terminated by a blank line
-  (format stream "~%")
+  (terpri stream)
   (force-output stream))
-
-(defun split-lines (string)
-  "Split STRING into a list of lines."
-  (loop with start = 0
-        for pos = (position #\Newline string :start start)
-        collect (subseq string start (or pos (length string)))
-        while pos
-        do (setf start (1+ pos))))

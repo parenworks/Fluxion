@@ -4,6 +4,17 @@
 (in-package #:fluxion.tests)
 (in-suite protocol-suite)
 
+(defclass multiline-json () ())
+
+(defmethod cl-json:encode-json ((data multiline-json) &optional stream)
+  (format stream "[~%1,~%2~%]"))
+
+(test custom-encoder-line-boundaries
+  (let ((event (make-instance 'fluxion.protocol:sse-event
+                              :type "test" :data (make-instance 'multiline-json))))
+    (is (equal (format nil "event: test~%data: [~%data: 1,~%data: 2~%data: ]~%~%")
+               (fx:format-sse-event event)))))
+
 (test sse-event-creation
   "Creating an SSE event stores type and data."
   (let ((e (make-instance 'fluxion.protocol:sse-event

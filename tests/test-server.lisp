@@ -192,6 +192,9 @@ Each call creates a fresh queue, closing the previous one for SSE reconnect safe
 ;;; -------------------------------------------------------
 
 (test transport-settings-reject-impossible-combinations
+  (signals error (fx:make-fluxion-app :woo-stream-workers 0))
+  (signals error (fx:make-fluxion-app :server :hunchentoot :woo-http-workers 4))
+  (signals error (fx:make-fluxion-app :woo-http-workers -1))
   (signals error (fx:make-fluxion-app :max-streams -1))
   (signals error (fx:make-fluxion-app :listen-backlog 0))
   (signals error (fx:make-fluxion-app :server :woo :listen-backlog 129))
@@ -240,6 +243,50 @@ Each call creates a fresh queue, closing the previous one for SSE reconnect safe
     (signals error (funcall handler '(:path-info "/sse")))
     (is (= 1 (cdr (assoc :sse_available (fluxion.server:app-capacity app)))))
     (is (zerop (fluxion.server:app-session-count app)))))
+
+(test stream-capacity-reclaims-backlog-on-expiry
+  (let* ((app (fx:make-fluxion-app :max-streams 1))
+         (handler (fluxion.server::make-clack-app app nil)))
+    (funcall handler '(:path-info "/sse"))
+    (let* ((session (first (alexandria:hash-table-values (fx:app-sessions app))))
+           (queue (fluxion.server:session-event-queue session)))
+      (fx:push-events session (make-list 1030 :initial-element (fx:make-remove-event "#stale")))
+      (is (= 1 (cdr (assoc :sse_overflows (fluxion.server:app-capacity app)))))
+      (setf (fluxion.server:session-last-accessed-at session) 0)
+      (is (= 1 (fluxion.server:reap-sessions app)))
+      (is (null (fluxion.server::dequeue-all-events queue :timeout 0)))
+      (is (functionp (funcall handler '(:path-info "/sse"))))
+      (fx:stop app))))
+
+(test bounded-stream-pool-isolation
+  ;; Stop with one active render and a full dispatcher. An old job must
+  ;; not run on the replacement pool, nor block its startup.
+  (let* ((app (fx:make-fluxion-app :woo-stream-workers 1))
+         (entered (bt:make-semaphore))
+         (release (bt:make-semaphore))
+         (fresh (bt:make-semaphore))
+         (stale nil))
+    (fluxion.server::start-stream-pool app)
+    (let* ((pool (fluxion.server::app-stream-pool app))
+           (worker (first (fluxion.server::stream-pool-workers pool))))
+      (unwind-protect
+           (progn
+             (fluxion.server::submit-stream-job
+              pool (lambda () (bt:signal-semaphore entered) (bt:wait-on-semaphore release)))
+             (is (bt:wait-on-semaphore entered :timeout 5))
+             (loop repeat (length (fluxion.server::stream-pool-jobs pool))
+                   do (fluxion.server::submit-stream-job pool (lambda () (setf stale t))))
+             (is (not (fluxion.server::submit-stream-job pool #'identity)))
+             (fluxion.server::stop-stream-pool app)
+             (is (not (fluxion.server::submit-stream-job pool #'identity)))
+             (fluxion.server::start-stream-pool app)
+             (fluxion.server::submit-stream-job (fluxion.server::app-stream-pool app)
+                                                (lambda () (bt:signal-semaphore fresh)))
+             (is (bt:wait-on-semaphore fresh :timeout 5)))
+        (bt:signal-semaphore release)
+        (bt:join-thread worker)
+        (fluxion.server::stop-stream-pool app))
+      (is (null stale)))))
 
 (test stream-capacity-concurrent-admission
   (let* ((app (fx:make-fluxion-app :max-streams 4 :request-log nil))

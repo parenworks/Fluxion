@@ -15,7 +15,11 @@
   (lock (bt:make-lock "fluxion-stream-budget"))
   (used 0)
   (peak 0)
-  (rejected 0))
+  (rejected 0)
+  (overflows 0)
+  (stalls 0)
+  (timeouts 0)
+  (saturated 0))
 
 (defun reserve-stream (budget)
   (bt:with-lock-held ((stream-budget-lock budget))
@@ -29,6 +33,9 @@
 
 (defclass event-queue ()
   ((budget :initform nil :accessor eq-budget)
+   ;; Internal wakeup only. Called under the queue lock; never render or
+   ;; perform socket I/O here.
+   (notify :initform nil :accessor eq-notify)
    (head    :initform nil
             :accessor eq-events
             :documentation "Head of the singly-linked event list.")
@@ -73,6 +80,10 @@ When the queue is at max-size, drops the oldest event."
     ;; Drop oldest if at capacity
     (let ((max (eq-max-size queue)))
       (when (and max (>= (eq-count queue) max))
+        (let ((budget (eq-budget queue)))
+          (when (and budget (not (eq-overflow-p queue)))
+            (bt:with-lock-held ((stream-budget-lock budget))
+              (incf (stream-budget-overflows budget)))))
         (setf (eq-overflow-p queue) t)
         (setf (eq-events queue) (cdr (eq-events queue)))
         (decf (eq-count queue))
@@ -85,13 +96,15 @@ When the queue is at max-size, drops the oldest event."
           (setf (eq-events queue) new-cons))
       (setf (eq-tail queue) new-cons))
     (incf (eq-count queue))
-    (bt:condition-notify (eq-condvar queue))))
+    (if (eq-notify queue)
+        (funcall (eq-notify queue))
+        (bt:condition-notify (eq-condvar queue)))))
 
 (defun dequeue-all-events (queue &key (timeout 15))
   "Block until events are available or TIMEOUT seconds elapse.
 Returns events, the batch's final revision and whether any events were dropped."
   (bt:with-lock-held ((eq-lock queue))
-    (when (and (null (eq-events queue))
+    (when (and (not (eql timeout 0)) (null (eq-events queue))
                (not (eq-closed-p queue)))
       (bt:condition-wait (eq-condvar queue) (eq-lock queue)
                          :timeout timeout))
@@ -110,9 +123,18 @@ Returns events, the batch's final revision and whether any events were dropped."
       (when (and budget (not transfer))
         (bt:with-lock-held ((stream-budget-lock budget))
           (decf (stream-budget-used budget))))
-      (setf (eq-budget queue) nil
-            (eq-closed-p queue) t)
-      (bt:condition-notify (eq-condvar queue))
+      (unless (eq-closed-p queue)
+        ;; A disconnected session may live until the next expiry pass.
+        ;; Never retain an undeliverable backlog for that entire interval.
+        (when budget
+          (setf (eq-events queue) nil
+                (eq-tail queue) nil
+                (eq-count queue) 0))
+        (setf (eq-budget queue) nil
+              (eq-closed-p queue) t)
+        (if (eq-notify queue)
+            (funcall (eq-notify queue))
+            (bt:condition-notify (eq-condvar queue))))
       transfer)))
 
 (defun close-event-queue (queue)

@@ -193,6 +193,16 @@ Returns a Clack response or NIL if the path is not an action route."
 (defun stream-control (type data)
   (format-sse-event (make-instance 'sse-event :type type :data data)))
 
+(defun send-stream-text (send text)
+  (if (streamp send) (write-string text send) (funcall send text)))
+
+(defun send-stream-event (send event)
+  ;; Woo serializes directly into one batch. A streaming Clack writer
+  ;; instead consumes one complete event string at a time.
+  (if (streamp send)
+      (write-sse-event event send)
+      (funcall send (format-sse-event event))))
+
 (defun stream-snapshot (app session revision reason)
   ;; Never infer authorization from a client-supplied selector, a cached
   ;; fragment or membership in the factory registry.
@@ -215,16 +225,17 @@ Returns a Clack response or NIL if the path is not an action route."
   (multiple-value-bind (events revision overflow) (dequeue-all-events queue :timeout timeout)
     (cond
       ((eq-closed-p queue) nil)
-      ((null events) (funcall send (format nil ": keepalive~%~%")))
+      ((null events) (send-stream-text send (format nil ": keepalive~%~%")))
       ((and cursor overflow)
        ;; A suffix of deltas is unsafe on a stale DOM. Never replay commands.
-       (funcall send (stream-snapshot app session revision "overflow")))
+       (send-stream-text send (stream-snapshot app session revision "overflow")))
       (t
        (dolist (event events)
-         (funcall send (format-sse-event event)))
+         (send-stream-event send event))
        ;; Keep application SSE ids intact. This marker follows the events it covers.
        (when cursor
-         (funcall send (stream-control "fluxion-cursor" `(("revision" . ,revision)))))))))
+         (send-stream-event send (make-instance 'sse-event :type "fluxion-cursor"
+                                                :data `(("revision" . ,revision)))))))))
 
 (defmacro with-stream-handoff ((queue) &body body)
   ;; Setup can unwind before Clack invokes its responder, or before Woo
@@ -236,47 +247,51 @@ Returns a Clack response or NIL if the path is not an action route."
          (unless ,done (close-event-queue ,queue))))))
 
 (defun stream-response (app session env cursor queue revision)
-    ;; Install the queue before rendering so concurrent updates follow the snapshot.
-    (maphash (lambda (id c)
-               (declare (ignore id))
-               (ignore-errors (component-connected c session)))
-             (session-components session))
-    (lambda (responder)
-      (with-stream-handoff (queue)
-      (let ((writer (funcall responder
-                             '(200 (:content-type "text/event-stream"
-                                    :cache-control "no-store"
-                                    :x-accel-buffering "no"))))
-            (last-touch (get-universal-time))
-            (interval (max 1 (floor (app-session-ttl app) 2))))
-        (flet ((serve (send)
-                 (unwind-protect
-                      (handler-case
-                          (progn
-                            (when (and cursor (not (eq-closed-p queue)))
-                              (funcall send
-                                       (stream-snapshot
-                                        app session revision
-                                        (cond ((zerop (length cursor)) "initial")
-                                              ((string= cursor (write-to-string revision)) "reconnect")
-                                              (t "gap")))))
-                            (loop until (eq-closed-p queue) do
-                              (send-stream-batch app session queue send cursor (min 5 interval))
-                              (when (>= (- (get-universal-time) last-touch) interval)
-                                (touch-session session)
-                                (save-request-session app session)
-                                (setf last-touch (get-universal-time)))))
-                        (stream-error () nil)
-                        (error (e)
-                          (when (app-request-log app)
-                            (format *error-output* "~&Fluxion stream stopped: ~A~%" e))))
-                   ;; A reconnect may already own a different queue.
-                   (close-event-queue queue)
-                   (ignore-errors (funcall send nil :close t)))))
+  ;; The queue already exists: pushes during connection follow the snapshot.
+  (maphash (lambda (id c)
+             (declare (ignore id))
+             (ignore-errors (component-connected c session)))
+           (session-components session))
+  (lambda (responder)
+    (with-stream-handoff (queue)
+      (let* ((writer (funcall responder
+                              '(200 (:content-type "text/event-stream"
+                                     :cache-control "no-store"
+                                     :x-accel-buffering "no"))))
+             (initial cursor)
+             (last-touch (get-universal-time))
+             (interval (max 1 (floor (app-session-ttl app) 2)))
+             (period (min 5 interval)))
+        (flet ((batch (send timeout)
+                 (when (and (not (eq-closed-p queue))
+                            (>= (- (get-universal-time) last-touch) interval))
+                   (touch-session session)
+                   (save-request-session app session)
+                   (setf last-touch (get-universal-time)))
+                 (cond ((eq-closed-p queue) nil)
+                       (initial
+                        (setf initial nil)
+                        (send-stream-text
+                         send (stream-snapshot
+                               app session revision
+                               (cond ((zerop (length cursor)) "initial")
+                                     ((string= cursor (write-to-string revision)) "reconnect")
+                                     (t "gap")))))
+                       (t (send-stream-batch app session queue send cursor timeout)))))
           (if (eq (app-server app) :woo)
-              (start-woo-stream (getf env :clack.io) queue writer #'serve)
-              ;; Hunchentoot must not finalize the response before the writer exits.
-              (serve writer)))))))
+              (start-woo-stream app (getf env :clack.io) queue writer
+                                (lambda () (with-output-to-string (out) (batch out 0)))
+                                cursor (float period 1d0))
+              ;; Hunchentoot must not finalize before the request thread exits.
+              (unwind-protect
+                   (handler-case
+                       (loop until (eq-closed-p queue) do (batch writer period))
+                     (stream-error () nil)
+                     (error (e)
+                       (when (app-request-log app)
+                         (format *error-output* "~&Fluxion stream stopped: ~A~%" e))))
+                (close-event-queue queue)
+                (ignore-errors (funcall writer nil :close t)))))))))
 
 (defun open-session-stream (app env)
   (let* ((cursor (stream-cursor env))
@@ -431,7 +446,10 @@ HTML page response."
                    (list :server :hunchentoot))
                (when threads
                  (list :max-thread-count threads :max-accept-count (app-max-accept-count app)))))
-      (:woo (list* :server :woo (when backlog (list :backlog backlog))))
+      (:woo (append (list :server :woo)
+                    (when backlog (list :backlog backlog))
+                    (when (app-woo-http-workers app)
+                      (list :worker-num (app-woo-http-workers app)))))
       (otherwise (list :server (app-server app))))))
 
 (defgeneric start (app page-handler &key)
@@ -442,9 +460,11 @@ HTML page response."
                                                       (server nil server-supplied-p)
                                                       (address "127.0.0.1")
                                                       (debug t))
+  (when (app-handler app) (error "Fluxion app is already running."))
   (validate-capacity (if server-supplied-p server (app-server app))
                      (app-listen-backlog app) (app-max-thread-count app)
-                     (app-max-accept-count app) (stream-budget-limit (app-stream-budget app)))
+                     (app-max-accept-count app) (stream-budget-limit (app-stream-budget app))
+                     (app-woo-http-workers app))
   (when port-supplied-p
     (setf (app-port app) port))
   (when server-supplied-p
@@ -457,11 +477,17 @@ HTML page response."
     #+(and linux sbcl)
     (when (eq (app-server app) :hunchentoot)
       (setf clack-app (wrap-hunchentoot-transport clack-app)))
-    (setf (app-handler app)
-          (apply #'clack:clackup clack-app :port (app-port app)
-                 :address address :debug debug (transport-options app)))
-    (start-session-reaper app)
-    app))
+    (handler-case
+        (progn
+          (when (eq (app-server app) :woo) (start-stream-pool app))
+          (setf (app-handler app)
+                (apply #'clack:clackup clack-app :port (app-port app)
+                       :address address :debug debug (transport-options app)))
+          (start-session-reaper app)
+          app)
+      (error (e)
+        (stop-stream-pool app)
+        (error e)))))
 
 (defgeneric stop (app)
   (:documentation "Stop the server, close streams and dispose live session components.
@@ -470,6 +496,7 @@ Does not delete stored session records or dispose caller-owned global components
 (defmethod stop ((app fluxion-app))
   (stop-session-reaper app)
   (stop-app-sessions app)
+  (stop-stream-pool app)
   (when (app-handler app)
     (clack:stop (app-handler app))
     (setf (app-handler app) nil))
