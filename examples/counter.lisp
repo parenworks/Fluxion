@@ -41,6 +41,9 @@
                             (cond ((zerop n) " (zero)")
                                   ((plusp n) " (positive)")
                                   (t         " (negative)"))))
+                (:p (:label "Local draft "
+                     (:input :type "text" :value "" :data-fluxion-draft "counter-note"
+                             :placeholder "Kept during reconnects")))
                 (:div :class "counter-buttons"
                   (:button :data-on-click "/action/counter/increment"
                            :data-disable-during-request t
@@ -186,9 +189,9 @@
 
   ;; Register factories so each session gets its own instances
   (register-component-factory *app* "counter"
-    (lambda () (make-instance 'counter)))
+    (lambda () (make-instance 'counter)) :recover t)
   (register-component-factory *app* "server-clock"
-    (lambda () (make-instance 'server-clock)))
+    (lambda () (make-instance 'server-clock)) :recover t)
 
   ;; Build the client runtime JS
   (fluxion.client:build-client)

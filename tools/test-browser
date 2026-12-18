@@ -6,9 +6,11 @@ exec bwrap --die-with-parent --unshare-net --ro-bind / / --dev /dev \
   --tmpfs "$PWD/static" "$@" --eval '(require :asdf)' \
   --eval '(push (truename "./") asdf:*central-registry*)' \
   --eval '(asdf:load-system "fluxion/examples")' \
+  --load tools/browser-fixture.lisp \
   --eval '(dolist (server (list :woo :hunchentoot))
             (unwind-protect
                 (let ((app (fluxion.examples.counter:start-counter :port 24001 :server server)))
+                  (fluxion.examples.counter::install-browser-probes app)
                   (uiop:run-program (list "env" "HOME=/tmp" "XDG_CONFIG_HOME=/tmp/config"
                                           "node" "tools/browser.cjs")
                                     :output t :error-output t)

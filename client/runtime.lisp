@@ -28,12 +28,11 @@
     (defvar *fluxion-event-source* nil)
     (defvar *fluxion-initialized* false)
     (defvar *fluxion-sse-reconnect-timer* nil)
-    (defvar *fluxion-sse-retry-delay* 1000)
     (defvar *fluxion-sse-retry-count* 0)
     (defvar *fluxion-sse-max-retries* 50)
     (defvar *fluxion-sse-base-delay* 1000)
     (defvar *fluxion-sse-max-delay* 30000)
-    (defvar *fluxion-sse-was-connected* false)
+    (defvar *fluxion-sse-cursor* "")
     (defvar *fluxion-navigate-callbacks* (array))
 
     (defun fluxion-on-navigate (callback)
@@ -187,6 +186,38 @@ even after user interaction (setAttribute alone does not update the display)."
         (loop while (> (@ old-el child-nodes length) (@ new-children length)) do
           (chain old-el (remove-child (@ old-el last-child))))))
 
+    (defun fluxion-draft-fields (root callback)
+      "Keys are local to a patch root. Never transfer passwords or hidden fields."
+      (chain root (query-selector-all "[data-fluxion-draft]")
+             (for-each
+              (lambda (field)
+                (let ((key (chain field (get-attribute "data-fluxion-draft"))))
+                  (when (and key (or (string= (@ field tag-name) "TEXTAREA")
+                                     (and (string= (@ field tag-name) "INPUT")
+                                          (string= (@ field type) "text"))))
+                    (funcall callback field key)))))))
+
+    (defun fluxion-morph-with-drafts (old-el new-el)
+      (let ((drafts (new (-map))))
+        (fluxion-draft-fields old-el
+          (lambda (field key)
+            (when (not (string= (@ field value) (@ field default-value)))
+              (chain drafts
+                     (set key (create :value (@ field value)
+                                      :focused (= field (@ document active-element))
+                                      :start (@ field selection-start)
+                                      :end (@ field selection-end)))))))
+        (fluxion-morph-nodes old-el new-el)
+        (when (> (@ drafts size) 0)
+          (fluxion-draft-fields old-el
+            (lambda (field key)
+              (let ((draft (chain drafts (get key))))
+                (when draft
+                  (setf (@ field value) (@ draft value))
+                  (when (@ draft focused)
+                    (chain field (focus))
+                    (chain field (set-selection-range (@ draft start) (@ draft end)))))))))))
+
     (defun fluxion-patch-morph (selector fragment)
       "Morph the element matching SELECTOR to match FRAGMENT.
 Diffs the DOM trees and only updates what changed, preserving
@@ -202,7 +233,7 @@ focus, input values, and selection state on the active element."
                       (chain console (log "Fluxion morph:" selector
                                           "old-children=" (@ old-el child-nodes length)
                                           "new-children=" (@ new-el child-nodes length)))
-                      (fluxion-morph-nodes old-el new-el)
+                      (fluxion-morph-with-drafts old-el new-el)
                       ;; Re-bind actions on new/changed content
                       (fluxion-bind-actions old-el))
                     ;; Fallback to replace if parsing fails
@@ -282,11 +313,11 @@ focus, input values, and selection state on the active element."
     ;;; SSE connection
     ;;; ---------------------------------------------------
 
-    (defun fluxion-post (url &optional body callback retried)
+    (defun fluxion-post (url &optional body callback)
       "Send a POST request to URL with optional JSON BODY.
 The response is expected to be text/event-stream (SSE).
 Parses the SSE response and dispatches events.
-Retries once on network error (status 0) from stale keep-alive."
+A lost response is not proof the server failed to commit. Never resubmit."
       (let ((xhr (new (-x-m-l-http-request))))
         (chain xhr (open "POST" url t))
         (chain xhr (set-request-header "Content-Type" "application/json"))
@@ -299,16 +330,19 @@ Retries once on network error (status 0) from stale keep-alive."
                 (when (= (@ xhr ready-state) 4)
                   (cond
                     ((= (@ xhr status) 200)
-                     (fluxion-parse-sse-response (@ xhr response-text))
-                     (when callback
-                       (funcall callback)))
-                    ;; Status 0 = network error, retry once (stale keep-alive)
-                    ((and (= (@ xhr status) 0) (not retried))
-                     (chain console (log "Fluxion: retrying POST" url))
-                     (fluxion-post url body callback t))
+                     (let ((revision (chain xhr (get-response-header "X-Fluxion-Revision"))))
+                       (when (and revision *fluxion-event-source*)
+                         (setf (@ *fluxion-event-source* _fluxion-post)
+                               (chain -math (max (or (@ *fluxion-event-source* _fluxion-post) 0)
+                                                 (parse-int revision 10))))))
+                     (fluxion-parse-sse-response (@ xhr response-text)))
+                    ((= (@ xhr status) 0)
+                     (fluxion-show-error "Response lost. The action may have succeeded. Check before retrying.")
+                     (unless *fluxion-sse-reconnect-timer* (fluxion-connect-sse)))
                     (t
                      (fluxion-show-error
-                      (+ "Request failed (" (@ xhr status) "): " url)))))))
+                      (+ "Request failed (" (@ xhr status) "): " url))))
+                  (when callback (funcall callback)))))
         (chain xhr (send (if body
                              (chain -j-s-o-n (stringify body))
                              "")))))
@@ -570,8 +604,10 @@ STATE is one of: reconnecting, lost, connected."
             (setf (@ banner style background) "#2d8a4e")
             (set-timeout (lambda ()
                            (let ((b (fluxion-qs "#fluxion-connection-banner")))
-                             (when b (chain b (remove)))))
+                             (when (and (= b banner) (string= (@ b dataset state) "connected"))
+                               (chain b (remove)))))
                          2000))
+          (when banner (setf (@ banner dataset state) state))
           (return-from fluxion-show-connection-status))
         ;; Create banner if not present
         (unless banner
@@ -582,7 +618,11 @@ STATE is one of: reconnecting, lost, connected."
                    "padding:6px 12px;font-size:0.8rem;font-family:sans-serif;"
                    "text-align:center;color:#fff;transition:background 0.3s"))
           (chain document body (append-child banner)))
+        (setf (@ banner dataset state) state)
         (cond
+          ((string= state "expired")
+           (setf (@ banner style background) "#963929")
+           (setf (@ banner text-content) "Session expired. Save any drafts, then reload this page."))
           ((string= state "reconnecting")
            (setf (@ banner style background) "#b87a1a")
            (setf (@ banner inner-h-t-m-l)
@@ -634,8 +674,36 @@ STATE is one of: reconnecting, lost, connected."
     (defun fluxion-reconnect ()
       "Manual reconnect - resets retry state and connects immediately."
       (setf *fluxion-sse-retry-count* 0)
-      (setf *fluxion-sse-retry-delay* *fluxion-sse-base-delay*)
       (fluxion-connect-sse))
+
+    (defun fluxion-stream-event (source kind e)
+      ;; Ignore late events from a replaced connection. Opening a socket
+      ;; alone does not establish that a snapshot reached the DOM.
+      (when (= source *fluxion-event-source*)
+        (try
+         (let ((data (chain -j-s-o-n (parse (@ e data)))))
+           (cond
+             ((string= kind "fluxion-sync")
+              ;; A later action may have arrived while this snapshot was in flight.
+              (when (< (@ data revision) (or (@ source _fluxion-post) 0))
+                (fluxion-connect-sse)
+                (return-from fluxion-stream-event))
+              (chain (@ data patches) (for-each fluxion-handle-patch))
+              (setf *fluxion-sse-cursor* (@ data revision))
+              (when (> *fluxion-sse-retry-count* 0)
+                (fluxion-show-connection-status "connected"))
+              (setf *fluxion-sse-retry-count* 0)
+              (chain console (log "Fluxion SSE: synchronized" (@ data reason))))
+             ((string= kind "fluxion-cursor")
+              (setf *fluxion-sse-cursor* (@ data revision)))
+             ((string= kind "fluxion-expired")
+              (chain source (close))
+              (setf *fluxion-event-source* nil)
+              (fluxion-show-connection-status "expired"))
+             (t (fluxion-dispatch-event kind data))))
+         (:catch (err)
+           (chain console (error "Fluxion SSE: update failed" err))
+           (chain source (onerror))))))
 
     (defun fluxion-connect-sse ()
       "Open a persistent EventSource connection to /sse for server-push.
@@ -646,48 +714,21 @@ Uses exponential backoff with jitter on connection failure."
       (when *fluxion-sse-reconnect-timer*
         (clear-timeout *fluxion-sse-reconnect-timer*)
         (setf *fluxion-sse-reconnect-timer* nil))
-      (let ((source (new (-event-source "/sse"))))
+      (let ((source (new (-event-source (+ "/sse?sync=1&since=" *fluxion-sse-cursor*)))))
         (setf *fluxion-event-source* source)
-        ;; Register handlers for each Fluxion event type
-        (chain source (add-event-listener "fluxion-patch"
-                        (lambda (e)
-                          (let ((data (chain -j-s-o-n (parse (@ e data)))))
-                            (chain console (log "Fluxion SSE: received patch for" (@ data selector)))
-                            (fluxion-handle-patch data)))))
-        (chain source (add-event-listener "fluxion-remove"
-                        (lambda (e)
-                          (fluxion-handle-remove (chain -j-s-o-n (parse (@ e data)))))))
-        (chain source (add-event-listener "fluxion-append"
-                        (lambda (e)
-                          (fluxion-handle-append (chain -j-s-o-n (parse (@ e data)))))))
-        (chain source (add-event-listener "fluxion-prepend"
-                        (lambda (e)
-                          (fluxion-handle-prepend (chain -j-s-o-n (parse (@ e data)))))))
-        (chain source (add-event-listener "fluxion-signals"
-                        (lambda (e)
-                          (fluxion-handle-signals (chain -j-s-o-n (parse (@ e data)))))))
-        (chain source (add-event-listener "fluxion-script"
-                        (lambda (e)
-                          (fluxion-handle-script (chain -j-s-o-n (parse (@ e data)))))))
-        (chain source (add-event-listener "fluxion-redirect"
-                        (lambda (e)
-                          (fluxion-handle-redirect (chain -j-s-o-n (parse (@ e data)))))))
-        ;; Connection opened successfully - reset backoff
-        (setf (@ source onopen)
-              (lambda ()
-                (chain console (log "Fluxion: SSE connection opened"))
-                (when *fluxion-sse-was-connected*
-                  ;; Show reconnected flash only if we had a previous connection
-                  (fluxion-show-connection-status "connected"))
-                (setf *fluxion-sse-was-connected* t)
-                (setf *fluxion-sse-retry-count* 0)
-                (setf *fluxion-sse-retry-delay* *fluxion-sse-base-delay*)))
-        ;; Connection lost - schedule reconnect with backoff
         (setf (@ source onerror)
               (lambda ()
-                (chain source (close))
-                (setf *fluxion-event-source* nil)
-                (fluxion-schedule-reconnect)))))
+                (when (= source *fluxion-event-source*)
+                  (chain source (close))
+                  (setf *fluxion-event-source* nil)
+                  (fluxion-schedule-reconnect))))
+        (chain (array "fluxion-patch" "fluxion-remove" "fluxion-append" "fluxion-prepend"
+                      "fluxion-signals" "fluxion-script" "fluxion-redirect"
+                      "fluxion-sync" "fluxion-cursor" "fluxion-expired")
+               (for-each
+                (lambda (kind)
+                  (chain source (add-event-listener kind
+                                  (lambda (e) (fluxion-stream-event source kind e)))))))))
 
     ;;; ---------------------------------------------------
     ;;; Initialization
