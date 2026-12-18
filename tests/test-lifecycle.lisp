@@ -265,3 +265,113 @@
                        (fluxion.components:component-connected c session)))
                    (fluxion.server:session-components session)))
         (is (= 3 (length (widget-connect-log widget-ref))))))))
+
+(fx:defcomponent owned-counter
+  :id "owned"
+  :slots ((owned-value :cell t :initform 0 :accessor owned-value))
+  :render (format nil "<div id=\"owned\">~D</div>" (owned-value self)))
+
+(test owned-render-and-effect-order
+  (let* ((component (make-instance 'owned-counter))
+         (source (owned-value-cell% component))
+         (seen nil))
+    (fx:make-effect (list source)
+                    (lambda (v)
+                      (push (list v (fluxion.components:component-last-html component)) seen))
+                    :owner component)
+    (fx:with-transaction (setf (owned-value component) 1 (owned-value component) 2))
+    (is (equal '((2 "<div id=\"owned\">2</div>")) seen))
+    (fx:dispose component)
+    (setf (owned-value component) 3)
+    (is (null (fluxion.cells:cell-watchers source)))
+    (is (= 1 (length seen)))
+    (is (equal "<div id=\"owned\">2</div>" (fluxion.components:component-last-html component)))))
+
+(test repeated-mount-reconnect-and-reap
+  "The publisher outlives all the session components."
+  (let ((app (fx:make-fluxion-app))
+        (source (fx:make-cell 0)) (effects 0) (released 0) (child nil))
+    (fx:register-component-factory app "widget"
+      (lambda ()
+        (let ((widget (make-instance 'lifecycle-widget)))
+          (setf child (make-instance 'owned-counter))
+          (fx:add-child widget child)
+          (fx:on-dispose child (lambda () (incf released)))
+          (fx:make-effect (list source) (lambda (v) (declare (ignore v)) (incf effects))
+                          :owner widget)
+          widget)))
+    (loop repeat 50 do
+      (let* ((session (fluxion.server::get-or-create-session app nil))
+             (widget (fx:session-component session "widget")))
+        (dotimes (i 3)
+          (fluxion.server:ensure-event-queue session)
+          (fx:component-connected widget session))
+        (fx:remove-child widget child)
+        (assert (not (fx:disposed-p child)))
+        (fx:add-child widget child)
+        (incf (fx:cell-value source))
+        (setf (fluxion.server:session-last-accessed-at session) 0)
+        (fluxion.server:reap-sessions app)
+        (assert (and (fx:disposed-p widget) (fx:disposed-p child)
+                     (null (fx:component-session child))
+                     (null (fluxion.cells:cell-watchers source))))))
+    (incf (fx:cell-value source))
+    (is (= 50 effects))
+    (is (= 50 released))
+    (is (zerop (fluxion.server:app-session-count app)))))
+
+(test stop-releases-worker-even-if-unmount-fails
+  (let* ((app (fx:make-fluxion-app :reactive-scope :session))
+         (gate (bt:make-semaphore)) (cleaned 0)
+         (worker (bt:make-thread (lambda () (bt:wait-on-semaphore gate :timeout 10)))))
+    (unwind-protect
+         (progn
+           (fx:register-component-factory app "broken"
+             (lambda ()
+               (let ((widget (make-instance 'error-on-unmount-widget)))
+                 (fx:on-dispose widget
+                                (lambda ()
+                                  (bt:signal-semaphore gate)
+                                  (bt:join-thread worker)
+                                  (incf cleaned)))
+                 widget)))
+           (let* ((session (fluxion.server::get-or-create-session app nil))
+                  (queue (fluxion.server:ensure-event-queue session)))
+             (let ((*error-output* (make-string-output-stream)))
+               (fx:stop app)
+               (is (search "Intentional test error" (get-output-stream-string *error-output*))))
+             (fx:stop app)
+             (is (= 1 cleaned))
+             (is (not (bt:thread-alive-p worker)))
+             (is (fluxion.server:eq-closed-p queue))
+             (signals error (fluxion.server:ensure-event-queue session))))
+      (when (bt:thread-alive-p worker)
+        (bt:signal-semaphore gate)
+        (bt:join-thread worker)))))
+
+(defclass broken-mount (fx:component)
+  ((source :initarg :source :reader broken-source)))
+
+(defmethod fx:component-mounted ((widget broken-mount) session)
+  (declare (ignore session))
+  (fx:make-effect (list (broken-source widget)) #'identity :owner widget)
+  (error "Failed to initialize widget"))
+
+(test failed-mount-does-not-leak
+  (let ((app (fx:make-fluxion-app)) (source (fx:make-cell 0)))
+    (fx:register-component-factory app "broken"
+      (lambda () (make-instance 'broken-mount :source source)))
+    (signals error (fluxion.server::get-or-create-session app nil))
+    (is (null (fluxion.cells:cell-watchers source)))
+    (is (zerop (fluxion.server:app-session-count app)))))
+
+(test stop-during-factory-prevents-late-publication
+  (let ((app (fx:make-fluxion-app)) (widget nil))
+    (fx:register-component-factory app "widget"
+      (lambda ()
+        (fx:stop app)
+        (setf widget (make-instance 'lifecycle-widget))))
+    (signals error (fluxion.server::get-or-create-session app nil))
+    (is (fx:disposed-p widget))
+    (is (= 1 (length (widget-unmount-log widget))))
+    (is (zerop (fluxion.server:app-session-count app)))))

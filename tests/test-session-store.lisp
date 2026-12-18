@@ -63,8 +63,9 @@
                           :session-persistence :automatic :session-store store
                           :reactive-scope :session
                           :request-log nil)))
-        (let ((first (fluxion.server::make-clack-app
-                      (new-app)
+        (let* ((app (new-app))
+               (first (fluxion.server::make-clack-app
+                      app
                       (lambda (app session env)
                         (declare (ignore app env))
                         (setf original-graph (fluxion:current-graph)
@@ -72,6 +73,8 @@
                               (fluxion.server:session-user session) "Ada")
                         '(200 nil ("ok"))))))
           (funcall first (list :path-info "/"))
+          (fluxion:stop app)
+          (is (zerop (fluxion.server:app-session-count app)))
           (is (equal "Ada" (fluxion.server:session-user
                             (fluxion.server:load-session store sid)))))
         (let* ((second (new-app))

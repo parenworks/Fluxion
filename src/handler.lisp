@@ -330,6 +330,9 @@ HTML page response."
     (setf (app-port app) port))
   (when server-supplied-p
     (setf (app-server app) server))
+  (bt:with-lock-held ((app-session-lock app))
+    (unless (app-session-generation app)
+      (setf (app-session-generation app) (gensym))))
   (setf (app-started-at app) (get-universal-time))
   (let ((clack-app (wrap-handler (make-clack-app app page-handler) app)))
     (setf (app-handler app)
@@ -342,10 +345,12 @@ HTML page response."
     app))
 
 (defgeneric stop (app)
-  (:documentation "Stop the Fluxion application server."))
+  (:documentation "Stop the server, close streams and dispose live session components.
+Does not delete stored session records or dispose caller-owned global components."))
 
 (defmethod stop ((app fluxion-app))
   (stop-session-reaper app)
+  (stop-app-sessions app)
   (when (app-handler app)
     (clack:stop (app-handler app))
     (setf (app-handler app) nil))

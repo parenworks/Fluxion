@@ -46,6 +46,7 @@
                :documentation "Session store, keyed by session-id string.")
    (session-lock :initform (bt:make-lock "fluxion-session-lock")
                  :accessor app-session-lock)
+   (session-generation :initform (gensym) :accessor app-session-generation)
    (graph :initform (current-graph) :reader app-graph)
    (reactive-scope :initarg :reactive-scope :initform :shared
                    :reader app-reactive-scope)
@@ -241,16 +242,34 @@ The event will be delivered to the browser via the EventSource stream."
         (ecase (app-reactive-scope app)
           (:shared (app-graph app))
           (:session (make-graph))))
-  (with-graph ((session-graph session))
-    (maphash (lambda (id factory-fn)
-               (let ((component (funcall factory-fn)))
-                 (setf (gethash id (session-components session)) component
-                       (component-session component) session)
-                 (component-mounted component session)))
-             (app-component-factories app)))
-  ;; Publish only fully mounted sessions. No application code under the registry lock.
-  (bt:with-lock-held ((app-session-lock app))
-    (setf (gethash (session-id session) (app-sessions app)) session)))
+  (let ((generation (bt:with-lock-held ((app-session-lock app))
+                      (app-session-generation app)))
+        (published nil))
+    (unless generation (error "Cannot mount a session on a stopped app."))
+    (unwind-protect
+         (progn
+           (with-graph ((session-graph session))
+             (maphash (lambda (id factory-fn)
+                        (let ((component (funcall factory-fn)))
+                          (setf (gethash id (session-components session)) component)
+                          (propagate-session component session)
+                          (component-mounted component session)))
+                      (app-component-factories app)))
+           ;; A stop (even followed by a restart) invalidates in-flight mounts.
+           (bt:with-lock-held ((app-session-lock app))
+             (when (eq generation (app-session-generation app))
+               (setf (gethash (session-id session) (app-sessions app)) session
+                     published t)))
+           (unless published (error "Fluxion stopped during session creation."))
+           session)
+      (unless published (unmount-session session)))))
+
+(defun stop-app-sessions (app)
+  (let ((sessions (bt:with-lock-held ((app-session-lock app))
+                    (setf (app-session-generation app) nil)
+                    (prog1 (alexandria:hash-table-values (app-sessions app))
+                      (clrhash (app-sessions app))))))
+    (mapc #'unmount-session sessions)))
 
 (defun restore-sessions (app)
   "Restore active sessions before serving, without remounting existing sessions."

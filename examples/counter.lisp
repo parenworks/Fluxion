@@ -5,7 +5,7 @@
 ;;;;   - defcomponent macro (one-form component definition)
 ;;;;   - Cell-backed slots with auto-patching
 ;;;;   - Handling actions via defaction
-;;;;   - Server-push via persistent SSE (live clock)
+;;;;   - An owned effect from the shared clock to each session's SSE stream
 ;;;;   - Router-based page serving
 ;;;;   - data-disable-during-request for click deduplication
 ;;;;
@@ -78,14 +78,24 @@
 ;;; pushes the server time to all sessions every second.
 ;;; No user interaction triggers these updates.
 
+(defvar *time-source* (make-cell ""))
+
 (defcomponent server-clock
   :id "server-clock"
-  :slots ((time-str :cell t :initform "" :accessor clock-time))
+  :slots ((time-str :initform (make-cell "") :accessor clock-cell))
   :render (spinneret:with-html-string
             (:div :id (component-id self)
                   :class "clock-component"
               (:span :class "clock-label" "Server time: ")
-              (:span :class "clock-value" (clock-time self)))))
+              (:span :class "clock-value" (cell-value (clock-cell self))))))
+
+(defmethod component-mounted ((clock server-clock) session)
+  ;; Subscribe once per mount, not once per EventSource connection.
+  (make-effect (list *time-source*)
+               (lambda (now)
+                 (setf (cell-value (clock-cell clock)) now)
+                 (push-component-patch session clock))
+               :owner clock))
 
 (defvar *clock-thread* nil)
 (defvar *clock-stop-flag* nil)
@@ -110,17 +120,9 @@
                        (null (app-handler app)))
                (return))
              (handler-case
-                 (let ((now (multiple-value-bind (s min h) (get-decoded-time)
-                              (format nil "~2,'0D:~2,'0D:~2,'0D" h min s))))
-                   ;; Never wait for a session's graph under the registry lock.
-                   (dolist (session (bordeaux-threads:with-lock-held ((app-session-lock app))
-                                      (loop for s being the hash-values of (app-sessions app)
-                                            collect s)))
-                     (let ((clock (session-component session "server-clock")))
-                       (when clock
-                         (setf (clock-time clock) now)
-                         (push-component-patch session clock)))))
-               (error () nil))))
+                 (multiple-value-bind (s min h) (get-decoded-time)
+                   (setf (cell-value *time-source*) (format nil "~2,'0D:~2,'0D:~2,'0D" h min s)))
+               (error (e) (format *error-output* "~&Clock update failed: ~A~%" e)))))
          :name "fluxion-clock-ticker")))
 
 ;;; -------------------------------------------------------

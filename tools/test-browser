@@ -20,4 +20,6 @@ exec bwrap --die-with-parent --unshare-net --ro-bind / / --dev /dev \
                                   return t
                                 do (sleep 0.1))
                     (error "~A did not release the browser streams" server)))
-              (fluxion.examples.counter:stop-counter)))'
+              (fluxion.examples.counter:stop-counter))
+            (assert (null (fluxion.cells:cell-watchers fluxion.examples.counter::*time-source*)))
+            (format t "~&PASS ~A released clock subscriptions~%" server))'

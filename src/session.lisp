@@ -51,6 +51,8 @@
    (event-queue     :initform nil
                     :accessor session-event-queue
                     :documentation "Event queue for persistent SSE push. Created on first /sse connect.")
+   (stream-lock :initform (bt:make-lock "fluxion-session-stream") :reader session-stream-lock)
+   (closed :initform nil :accessor session-closed-p)
    (csrf-token      :initform (generate-csrf-token)
                     :accessor session-csrf-token
                     :type string
@@ -78,10 +80,37 @@
   "Return the session's event queue, creating it if needed.
 Closes any existing queue first so that the previous SSE loop
 terminates cleanly and does not steal events from the new connection."
-  (let ((old (session-event-queue session)))
-    (when old
-      (close-event-queue old)))
-  (setf (session-event-queue session) (make-event-queue)))
+  (bt:with-lock-held ((session-stream-lock session))
+    (when (session-closed-p session)
+      (error "Cannot reopen a discarded Fluxion session."))
+    (let ((old (session-event-queue session)))
+      (when old (close-event-queue old)))
+    (setf (session-event-queue session) (make-event-queue))))
+
+(defun unmount-session (session)
+  "Close the stream and dispose mounted components outside the registry lock."
+  (bt:with-lock-held ((session-stream-lock session))
+    (when (session-closed-p session) (return-from unmount-session nil))
+    (setf (session-closed-p session) t)
+    (let ((queue (session-event-queue session)))
+      (when queue (close-event-queue queue))))
+  (with-graph ((session-graph session))
+    (let ((roots (alexandria:hash-table-values (session-components session)))
+          (tree nil))
+      ;; A session page can also be a child of a shell. Snapshot the tree
+      ;; before user callbacks detach or rearrange any children.
+      (labels ((visit (component)
+                 (unless (member component tree)
+                   (push component tree)
+                   (mapc #'visit (component-children component)))))
+        (mapc #'visit roots))
+      (dolist (component (remove-duplicates roots))
+        (handler-case (component-unmounted component session)
+          (error (e) (format *error-output* "~&Fluxion unmount failed: ~A~%" e))))
+      (dolist (component tree)
+        (handler-case (dispose component)
+          (error (e) (format *error-output* "~&Fluxion cleanup failed: ~A~%" e)))
+        (setf (component-session component) nil)))))
 
 ;;; -------------------------------------------------------
 ;;; Session utilities

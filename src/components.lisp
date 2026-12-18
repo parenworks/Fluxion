@@ -31,7 +31,7 @@
 (defgeneric component-session (component)
   (:documentation "Back-pointer to the session that owns this component. Set automatically during session creation."))
 
-(defclass component ()
+(defclass component (fluxion.cells:resource-scope)
   ((id      :initarg :id
             :accessor component-id
             :type string
@@ -98,10 +98,10 @@ Default method does nothing."))
   nil)
 
 (defgeneric component-unmounted (component session)
-  (:documentation "Called when SESSION is being reaped and COMPONENT will be discarded.
+  (:documentation "Called before disposing a factory component on expiry, stop or failed mount.
 Override to perform cleanup (cancel timers, close connections, release
 resources). Called after registry removal, outside the session lock.
-Default method does nothing."))
+Registered cleanups run even if this callback fails."))
 
 (defmethod component-unmounted ((c component) session)
   (declare (ignore c session))
@@ -157,7 +157,8 @@ If CHILD was previously parented elsewhere, it is removed from the old parent fi
 
 (defgeneric remove-child (parent child)
   (:documentation "Remove CHILD from PARENT's children list.
-Clears the child's parent back-pointer."))
+Clears the child's parent back-pointer. This is not disposal: session
+components can be detached and reused. Dispose permanently discarded children explicitly."))
 
 (defmethod remove-child ((parent component) (child component))
   (setf (component-children parent)
@@ -312,8 +313,9 @@ If the rendered HTML is identical to the cached version and FORCE
 is NIL, returns an empty list (no patch sent)."))
 
 (defmethod fluxion.cells::patch-connected ((target component) mode)
-  (mark-dirty target)
-  (fluxion.cells:collect-events (patch-component target :mode mode)))
+  (unless (fluxion.cells:disposed-p target)
+    (mark-dirty target)
+    (fluxion.cells:collect-events (patch-component target :mode mode))))
 
 (defmethod patch-component ((component component) &key (mode "morph") force)
   (let ((new-html (render component)))
