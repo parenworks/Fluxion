@@ -19,6 +19,9 @@
   ((equal *system* "fluxion/core")
    (assert (search "fluxion-remove" (fx:format-sse-event (fx:make-remove-event "#a")))))
   ((equal *system* "fluxion/web")
+   ;; Exercise the OS random source before optional auth loads full Ironclad.
+   (let ((session (fluxion.server::get-or-create-session (fx:make-fluxion-app) nil)))
+     (assert (= 32 (length (fluxion.server:session-id session)) (length (fx:session-csrf-token session)))))
    (mapc #'asdf:load-system '("fluxion/api" "fluxion/client" "fluxion/auth" "fluxion/session-db"))
    (assert (= 200 (first (fluxion.server:health-response (fx:make-fluxion-app))))))
   (t

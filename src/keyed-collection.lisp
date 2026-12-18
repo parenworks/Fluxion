@@ -33,8 +33,8 @@ instance per session with an appropriate recovery policy."
 
 ;; VERSION orders source observations. REVISION advances only for visible
 ;; changes, so a suppressed update never creates a hole in the client cursor.
-(defstruct keyed-view version revision order rows)
-(defstruct keyed-row item html)
+(defstruct keyed-view version revision rows)
+(defstruct keyed-row key identity item html)
 
 (defclass keyed-event (fluxion.protocol:sse-event)
   ((edit :initarg :edit :reader keyed-event-edit)))
@@ -59,9 +59,8 @@ instance per session with an appropriate recovery policy."
              (let ((to (position (car old) new :test #'equal)))
                (vector (car old) (if to (+ start to) -1))))))))))
 
-(defun row-key (collection item)
-  (let* ((value (funcall (collection-key collection) item))
-         (key (etypecase value (string value) (integer (format nil "~D" value)))))
+(defun row-key (value)
+  (let ((key (etypecase value (string value) (integer (format nil "~D" value)))))
     (when (or (zerop (length key)) (find (code-char 0) key) (find #\Return key))
       (error "Invalid keyed collection row identity."))
     key))
@@ -69,40 +68,62 @@ instance per session with an appropriate recovery policy."
 (defun row-html (collection item key)
   (let ((html (funcall (collection-renderer collection) item)))
     (check-type html string)
-    (spinneret:with-html-string
-      (if (eq :div (collection-tag collection))
-          (:div :data-fluxion-key key (:raw html))
-          (:li :data-fluxion-key key (:raw html))))))
+    (let ((row (spinneret:with-html-string
+                 (if (eq :div (collection-tag collection))
+                     (:div :data-fluxion-key key (:raw html))
+                     (:li :data-fluxion-key key (:raw html))))))
+      ;; SBCL otherwise retains four bytes per character even for ASCII.
+      (if (every (lambda (c) (typep c 'base-char)) row)
+          (coerce row 'simple-base-string)
+          row))))
+
+(defun row-index (previous size prefix)
+  ;; A positional match needs no hash table. On the first mismatch,
+  ;; mark the matched prefix as consumed to catch duplicates across it.
+  (let ((index (make-hash-table :test #'equal :size (max size (length previous)))))
+    (loop for row across previous for i from 0
+          do (setf (gethash (keyed-row-key row) index) (if (< i prefix) :seen row)))
+    index))
 
 (defun build-keyed-view (collection items version previous)
-  (let ((rows (make-hash-table :test #'equal))
-        (order nil) (changed nil))
+  (let* ((prior (if previous (keyed-view-rows previous) #()))
+         (size (length items))
+         (rows (make-array size))
+         (index nil) (i 0) (changed nil))
     (map nil
          (lambda (item)
-           (let* ((key (row-key collection item))
-                  (old (and previous (gethash key (keyed-view-rows previous)))))
-             (when (gethash key rows)
+           (let* ((id (funcall (collection-key collection) item))
+                  (same-slot (and (not index) (< i (length prior)) (aref prior i)))
+                  (key (if (and same-slot (equal id (keyed-row-identity same-slot)))
+                           (keyed-row-key same-slot)
+                           (row-key id)))
+                  (old (if (and same-slot (equal key (keyed-row-key same-slot)))
+                           same-slot
+                           (progn
+                             (unless index (setf index (row-index prior size i)))
+                             (prog1 (gethash key index) (setf (gethash key index) :seen))))))
+             (when (eq old :seen)
                (error "Duplicate row identity in collection ~A." (component-id collection)))
-             (push key order)
-             (setf (gethash key rows)
+             (setf (aref rows i)
                    (if (and old (equal item (keyed-row-item old)))
                        old
                        (let ((html (row-html collection item key)))
                          (unless (and old (string= html (keyed-row-html old)))
                            (push html changed))
-                         (make-keyed-row :item item :html html))))))
+                         (make-keyed-row :key key :identity id :item item :html html))))
+             (incf i)))
          items)
-    (setf order (nreverse order))
-    (let* ((reordered (and previous (not (equal order (keyed-view-order previous)))))
+    (let* ((reordered (and previous (or index (/= size (length prior)))))
+           (order (when reordered (map 'list #'keyed-row-key rows)))
            (from (if previous (keyed-view-revision previous) 0))
            (publish (and previous (or changed reordered)))
            (to (if publish (1+ from) from)))
-      (values (make-keyed-view :version version :revision to :order order :rows rows)
+      (values (make-keyed-view :version version :revision to :rows rows)
               (when publish
                 (make-instance 'keyed-event
                                :type fluxion.protocol:+patch-keyed+
                                :edit (when reordered
-                                       (single-order-edit (keyed-view-order previous) order))
+                                       (single-order-edit (map 'list #'keyed-row-key prior) order))
                                :data `(("selector" . ,(component-selector collection))
                                        ("from" . ,from) ("to" . ,to)
                                        ,@(when reordered `(("order" . ,(coerce order 'vector))))
@@ -137,6 +158,6 @@ instance per session with an appropriate recovery policy."
     (with-output-to-string (out)
       (format out "<~A id=\"~A\" data-fluxion-keyed=\"~D\">"
               tag (component-id collection) (keyed-view-revision view))
-      (dolist (key (keyed-view-order view))
-        (write-string (keyed-row-html (gethash key (keyed-view-rows view))) out))
+      (loop for row across (keyed-view-rows view)
+            do (write-string (keyed-row-html row) out))
       (format out "</~A>" tag))))

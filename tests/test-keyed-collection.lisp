@@ -82,6 +82,39 @@
       (is (null (fluxion.cells:cell-watchers items)))
       (is (null (fluxion.components::current-keyed-view rows))))))
 
+(test keyed-positional-reuse-and-reindex
+  (let* ((label (format nil "note ~C" (code-char #x03bb)))
+         (source (fx:make-cell (vector '(1 "A") (list 2 label) '(3 "C"))))
+         (session (make-instance 'fx:session :id "reindex"))
+         (queue (fluxion.server:ensure-event-queue session))
+         (rows (fx:make-keyed-collection :id "rows" :source source
+                                         :key #'first :render #'second)))
+    (flet ((drain () (fluxion.server::dequeue-all-events queue :timeout 0)))
+      (unwind-protect
+           (progn
+             (fx:component-mounted rows session)
+             (let ((before (fx:render rows)))
+               (is (search label before))
+               ;; A duplicate may refer back into the already matched prefix.
+               (signals error (setf (fx:cell-value source) '((1 "A") (4 "D") ("1" "dup"))))
+               (is (string= before (fx:render rows)))
+               (is (null (drain))))
+             ;; Keep the first row, move the Unicode row and insert another.
+             (setf (fx:cell-value source) (list '(1 "A") '(4 "D") (list 2 label)))
+             (let ((event (first (drain))))
+               (is (equalp #("1" "4" "2") (keyed-field event "order")))
+               (is (= 1 (length (keyed-field event "rows"))))
+               (is (search label (fx:render rows))))
+             ;; Suffix deletion has no mismatching slots.
+             (setf (fx:cell-value source) #((1 "A") (4 "D")))
+             (is (equalp #("1" "4") (keyed-field (first (drain)) "order")))
+             (is (not (search label (fx:render rows))))
+             (setf (fx:cell-value source) (list '(1 "A") (list 4 label)))
+             (let ((event (first (drain))))
+               (is (null (keyed-field event "order")))
+               (is (search label (aref (keyed-field event "rows") 0)))))
+        (fx:dispose rows)))))
+
 (test keyed-collection-validates-identities
   (let ((source (fx:make-cell #("a\"b&c"))))
     (flet ((make-rows (id)

@@ -167,6 +167,122 @@ Complex permutations can still require the complete key order.
 Regenerate the extended table from [raw trials](tools/compare/compact.jsonl)
 with `node tools/compare/report.cjs tools/compare/compact.jsonl`.
 
+## P3.2d: memory and allocation
+
+The [six-viewer compact board rerun](tools/compare/memory.jsonl) averaged
+161.7 MiB server RSS, versus 176.0 MiB in the [earlier five trials](tools/compare/compact.jsonl).
+Traffic remained 2,504 bytes/edit and last-viewer DOM p95 was 1.8 ms.
+These are sequential runs, not interleaved pairs. The board uses fixed
+targets, **not** keyed collections. It samples the running process without
+forcing GC. Do not attribute the RSS difference to smaller keyed views or
+treat it as a guaranteed saving.
+
+### Startup
+
+Linux x86-64, SBCL 2.6.11, same host as P3.2c. Medians of three fresh
+processes per case, with compiled dependencies cached. The staged process
+loads systems cumulatively in the order shown, collecting after each.
+Rows include transitive dependencies not already loaded. The separate
+application process loads Fluxion, the client and SQLite and builds the JS
+without intermediate forced collections. No listener, database connection
+or user session is present in either profile.
+
+| Stage | Heap before change MiB | Heap after change MiB | New RSS pre/post GC MiB |
+| --- | ---: | ---: | ---: |
+| Bare SBCL, separate process | 27.12 | 27.12 | 44.62 / 120.79 |
+| ASDF | 29.56 | 29.56 | 81.99 / 125.93 |
+| Lattice | 32.43 | 32.43 | 126.61 / 126.63 |
+| Spinneret | 41.32 | 41.30 | 127.13 / 128.39 |
+| Core | 42.55 | 42.52 | 128.39 / 128.39 |
+| Clack | 49.99 | 49.96 | 128.74 / 128.79 |
+| Ironclad core | 50.00 | 49.97 | 128.79 / 128.81 |
+| Web | 56.82 | 51.87 | 128.81 / 128.84 |
+| Woo | 64.49 | 59.52 | 152.84 / 133.77 |
+| SQLite adapter | 65.22 | 60.25 | 134.00 / 133.99 |
+| Client | 66.79 | 61.81 | 134.01 / 134.04 |
+| Application, separate process | 66.63 | 62.53 | 149.85 / 135.29 |
+
+Heap is SBCL dynamic usage immediately after a full collection, not total
+process memory. Even bare SBCL went from 30.60 to 27.12 MiB dynamic usage
+while RSS **rose** about 76 MiB. A full GC can touch previously nonresident
+core pages. RSS also includes native code and shared mappings. Application
+post-GC RSS fell from 143.00 to 135.29 MiB, private pages from 108.71 to
+101.13 MiB, and proportional set size from 115.08 to 107.49 MiB.
+
+The web layer now depends on `ironclad/core`, which supplies the same
+OS random source and hex encoding. No token generation code changed.
+Optional systems such as user accounts still load full Ironclad. Expect
+less benefit when those features or other dependencies load it anyway.
+
+### Session and collection costs
+
+The [workloads](tools/memory-workloads.lisp) use session graphs, warm each
+registry to its measured size, reap it and run three mount/update/reap
+cycles per process. Medians over nine cycles, against the preceding empty
+post-GC baseline. Retained bytes are for the **whole mounted session**,
+not just the changed row. Update allocation is `get-bytes-consed` per
+viewer per change over 20 changes, excluding the explicit profiling GCs.
+No sockets, database, SSE formatting or client DOM in these measurements.
+
+| Scenario | Sessions | Retained B/session old / new | Allocated B/update old / new |
+| --- | ---: | ---: | ---: |
+| Empty, just mounted | 512 | 625 / 628 | - |
+| One input, 32 computed cells and an effect, after edits | 256 | 18,016 / 18,013 | 5,625 / 5,695 |
+| 12 rows, edit one label | 256 | 7,824 / 5,637 | 3,459 / 1,834 |
+| 1,000 rows, just mounted | 64 | 535,868 / 220,962 | - |
+| 1,000 rows, edit one label | 64 | 439,678 / 221,252 | 183,693 / 11,711 |
+| 1,000 rows, fresh item lists per edit | 64 | 440,356 / 222,144 | 184,384 / 12,490 |
+| 1,000 rows, rotate one position | 64 | 439,552 / 221,492 | 193,977 / 116,837 |
+
+The public source is shared; each session retains its own view. The
+fresh-input case copies the list tree once per source change, not once
+per viewer. A stable-order edit now allocates 93.6% less at 1,000 rows.
+CPU per viewer per edit fell from 194 to 25 microseconds, but initial
+mount CPU rose from 1,170 to 1,241 microseconds. The vector still costs
+O(n) to scan and copy. Reordering builds a temporary index. The fixture
+uses short ASCII labels: rows requiring wide characters keep their full
+representation. Different HTML, keys and dependency graphs change costs.
+
+Each reaping pass checked session count and source subscriptions. The
+largest absolute post-reap difference from the warmed baseline in the
+new in-process cohorts was 3,712 bytes **across the whole cohort**.
+
+### Real streams
+
+The [socket run](tools/memory-streams.jsonl) uses the existing HTTP fixture
+with per-session graphs, eight warm-up users then three cohorts of 64,
+two reconnect waves each. Median post-GC heap difference from mounted
+sessions to open streams: 4.73 KiB/stream on Woo and 39.52 KiB/stream on
+Hunchentoot. This excludes kernel socket buffers and is not a native memory
+budget. Each cohort drained to zero live streams and sessions. Post-reap
+thread/descriptor counts were stable at 9/22 and 8/20 respectively.
+Post-reap heap varied by 384 bytes on Woo and 7,808 bytes on Hunchentoot
+across the three 64-user cohorts. This short run cannot exclude slow leaks.
+
+### Reproduce
+
+Run from the root with Linux `/proc`, bubblewrap, SBCL, Node and offline
+ASDF sources. The board also needs the [browser setup](tools/compare/README.md).
+Pass a local Lisp launcher to the wrappers if necessary. The bare case
+always starts `$SBCL` (default `sbcl`) without init files or ASDF.
+
+```bash
+tools/benchmark-memory > /tmp/memory.jsonl
+SCOPES=session LEVELS=8,64,64,64 WINDOW=1 WAVES=2 tools/benchmark-http > /tmp/streams.jsonl
+node tools/report-memory.cjs tools/memory-before.jsonl /tmp/memory.jsonl /tmp/streams.jsonl
+STACKS=fluxion-compact VIEWERS=6 ROUNDS=5 tools/benchmark-compare > /tmp/board.jsonl
+node tools/compare/report.cjs /tmp/board.jsonl
+```
+
+`node tools/report-memory.cjs` checks the committed [before](tools/memory-before.jsonl)
+and [after](tools/memory-after.jsonl) profiles plus the stream samples.
+To regenerate the control, run the same three profiler files (`benchmark-memory`,
+`memory-profile.lisp`, `memory-workloads.lisp`) in a separate checkout of
+`0576bb4`. `before` and `after` arrays within **each** JSON record mean
+before/after the explicit GC: dynamic bytes, RSS KiB, PSS KiB and private
+clean + dirty KiB. `allocated` is bytes, `cpuUs` and `gcUs` are microseconds
+for the operation, not including sampling or the explicit collection.
+
 ## Transport scalability
 
 The original [P1.4 measurements](tools/http-baseline.jsonl) below predate

@@ -39,7 +39,7 @@
 
 (defsystem "fluxion/web"
   :description "Sessions, routing, Clack request handling and the transport protocol."
-  :depends-on ("fluxion/core" "clack" "quri" "babel" "ironclad" "bordeaux-threads")
+  :depends-on ("fluxion/core" "clack" "quri" "babel" "ironclad/core" "bordeaux-threads")
   :serial t
   :components
   ((:module "src"

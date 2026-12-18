@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Fresh SBCL processes, same private warm FASL cache. Run from the repo root.
+set -euo pipefail
+if (( $# == 0 )); then set -- "${SBCL:-sbcl}" --noinform --no-sysinit --no-userinit --non-interactive; fi
+bwrap --die-with-parent --unshare-net --ro-bind / / --dev /dev --proc /proc \
+  --tmpfs /tmp --setenv XDG_CACHE_HOME /tmp/cache bash -seu -- "$@" <<'SCRIPT' | sed -n 's/^MEMORY //p'
+set -o pipefail
+load=(--eval '(require :asdf)' --eval '(push (truename "./") asdf:*central-registry*)')
+"$@" "${load[@]}" --eval '(mapc (function asdf:load-system) (quote (:fluxion :fluxion/client :fluxion/db-sqlite)))'
+for ((round=1; round<=${ROUNDS:-3}; round++)); do
+  export FX_MEMORY_ROUND=$round
+  FX_MEMORY=bare "${SBCL:-sbcl}" --noinform --no-userinit --no-sysinit --non-interactive \
+    --load tools/memory-profile.lisp
+  for mode in stages application; do
+    FX_MEMORY=$mode "$@" "${load[@]}" --load tools/memory-profile.lisp
+  done
+done
+SCRIPT

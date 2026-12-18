@@ -112,8 +112,10 @@ changed rows from structural edits in the default format.
 and legacy fallback. [[file:tools/compare/compact.jsonl][Matched browser trials]]: 2,504 bytes/edit at six viewers,
 22.0% less than targeted updates alone. No material RSS reduction.
 
-** TODO P3.2d Memory and allocation profiling
-Separate startup and retained heap from per-session and per-stream costs.
+** DONE P3.2d Memory and allocation profiling
+[[file:tools/benchmark-memory][Isolated profiles]] separate startup, retained views, allocations and real
+stream churn. Web loads ironclad/core. Ordered row vectors cut allocation
+per viewer for a single-label edit at 1,000 rows by 93.6%. See [[file:BENCHMARKS.md][results]].
 
 ** TODO P3.2e Production image footprint
 Compare saved images, standalone builds and prebuilt browser assets.

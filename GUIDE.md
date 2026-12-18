@@ -363,7 +363,11 @@ Draft names are local to each keyed row. Use unique names within a row
 and keep the field structure stable. Moving a row retains its DOM node;
 removing it discards its local draft. A full page reload, changing the
 row key or replacing the collection root is not draft persistence.
-See the [payload measurements](BENCHMARKS.md#p32b-keyed-collection-payloads).
+Each session retains its own rendered rows, even when the input cell is
+shared. An edit with no reordering reuses unchanged rows but still scans
+the sequence. For large feeds, page or filter the source before rendering.
+See the [payload measurements](BENCHMARKS.md#p32b-keyed-collection-payloads)
+and [memory profile](BENCHMARKS.md#p32d-memory-and-allocation).
 
 ---
 

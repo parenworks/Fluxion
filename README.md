@@ -1040,7 +1040,7 @@ Core framework:
 - [Parenscript](https://common-lisp.net/project/parenscript/) - Lisp-to-JavaScript compiler
 - [Babel](https://github.com/cl-babel/babel) - charset encoding
 - [Bordeaux Threads](https://sionescu.github.io/bordeaux-threads/) - threading
-- [Ironclad](https://github.com/sharplispers/ironclad) - cryptography (CSRF tokens, password hashing)
+- [Ironclad](https://github.com/sharplispers/ironclad) - `ironclad/core` for session IDs and CSRF tokens; the account system loads full Ironclad for password hashing
 - [CL-PPCRE](https://edicl.github.io/cl-ppcre/) - regular expressions (for validation)
 
 Database backends (optional):

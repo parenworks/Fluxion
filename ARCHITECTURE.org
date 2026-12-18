@@ -175,12 +175,21 @@ clock for expiry is not the reactive epoch.
 ** Keyed collections
 
 A [[file:src/keyed-collection.lisp][keyed collection]] retains one published view per mounted component:
-source version, visible revision, ordered keys and a map of items and
-rendered rows. Its owned effect reads the latest source snapshot and
+source version, visible revision and a vector of rows (identity, wire
+key, item and HTML). Its owned effect reads the latest source snapshot and
 builds a candidate outside the graph and view locks. If another writer
 published first, retry against that view. Publish to the session queue
 and swap the view under the collection lock. No user rendering or socket
 I/O occurs there. Disposal detaches the effect and releases the view.
+
+Compare keys by position until the first mismatch. On an edit with stable
+order, reuse unchanged row objects and their serialised keys; only the
+vector of references and changed rows need replacing. A mismatch builds
+a temporary key index and marks the matched prefix as already seen.
+This preserves duplicate detection even when an insertion repeats an
+earlier key. The wire order is materialised only for structural changes.
+Store HTML as a base string only when every character fits. See the
+[[file:BENCHMARKS.md][memory profile]] for the cost of scanning and compacting rows.
 
 The default =fluxion-keyed= event sends =from= and =to= collection revisions,
 changed row HTML and, only for structural changes, the complete =order= of keys.
