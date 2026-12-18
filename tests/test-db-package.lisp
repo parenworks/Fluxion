@@ -4,6 +4,7 @@
 (defpackage #:fluxion.db.tests
   (:use #:cl #:fiveam)
   (:local-nicknames (#:db #:fluxion.db)
+                    (#:outbox #:fluxion.outbox)
                     (#:rq #:fluxion.db.reactive)
                     (#:cells #:fluxion.cells)
                     (#:bt #:bordeaux-threads)

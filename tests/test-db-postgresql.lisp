@@ -53,6 +53,71 @@
     (db:disconnect db:*backend*)
     (is (null db:*backend*))))
 
+(test pg-outbox-contract
+  (with-pg-test-db (outbox-contract)))
+
+(test pg-outbox-independent-streams
+  (with-pg-test-db (outbox-concurrent-delivery)))
+
+(defmacro with-second-pg ((other) &body body)
+  `(let ((,other (let ((db:*backend* nil) (postmodern:*database* nil))
+                   (setup-pg-test-db))))
+     (unwind-protect (progn ,@body)
+       (db:disconnect ,other))))
+
+(test pg-outbox-lease-fencing
+  (with-pg-test-db
+    (with-second-pg (other) (outbox-lease-contract other))))
+
+(test pg-outbox-producers-commit-in-stream-order
+  (with-pg-test-db
+    (outbox:install)
+    (with-second-pg (other)
+      (let ((worker nil) (seen nil)
+            (pid (let ((db:*backend* other))
+                   (cdar (first (fluxion.rdb:sql "SELECT pg_backend_pid() AS pid"))))))
+        (unwind-protect
+             (db:with-transaction ()
+               (outbox:enqueue "ordered" "first" "test" "")
+               (setf worker
+                     (bt:make-thread
+                      (lambda ()
+                        (let ((db:*backend* other))
+                          (handler-case
+                              (db:with-transaction ()
+                                (outbox:enqueue "ordered" "second" "test" ""))
+                            (error (e) e))))))
+               ;; Check the lock itself rather than assuming a slow thread is blocked.
+               (is (loop repeat 100
+                         thereis (fluxion.rdb:sql
+                                  "SELECT 1 WHERE pg_backend_pid() = ANY(pg_blocking_pids(?))"
+                                  pid)
+                         do (sleep 0.01))))
+          (when worker (is (integerp (bt:join-thread worker)))))
+        (dotimes (i 2)
+          (outbox:deliver-next "ordered" (lambda (key &rest args)
+                                            (declare (ignore args))
+                                            (push key seen))))
+        (is (equal '("first" "second") (reverse seen)))))))
+
+(test pg-outbox-savepoints
+  (with-pg-test-db
+    (outbox:install)
+    (with-second-pg (other)
+      (db:with-transaction ()
+        (signals error
+          (db:with-transaction ()
+            (outbox:enqueue "nested" "inner" "created" "discard")
+            (error "discard savepoint")))
+        (db:with-transaction () (outbox:enqueue "nested" "outer" "created" "keep"))
+        (let ((db:*backend* other))
+          (is (= 0 (outbox:pending-count "nested"))))))
+    (is (= 1 (outbox:pending-count "nested")))
+    (is (eq :delivered
+            (outbox:deliver-next "nested" (lambda (key &rest ignored)
+                                             (declare (ignore ignored))
+                                             (is (string= "outer" key))))))))
+
 ;;; -------------------------------------------------------
 ;;; Collection management tests
 ;;; -------------------------------------------------------

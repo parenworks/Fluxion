@@ -1986,6 +1986,33 @@ Example:
 
 ---
 
+## Durable application events - SQL outbox and leased delivery
+
+Package: `fluxion.outbox`
+
+### Class: `event-key-conflict`
+
+An event key was reused with a different topic or payload.
+
+### Functions
+
+**`deliver-next (stream handler &key (lease-seconds 60) (retry-seconds 5))`** - Claim one committed event outside a transaction. Call HANDLER with key,
+topic, payload and attempt number, outside the database lock. Normal return
+acknowledges the event. Errors reschedule it and propagate. A process exit
+leaves it eligible after the lease. Deduplicate by (stream, key) at the sink.
+Return :DELIVERED, :SUPERSEDED or NIL when nothing is ready.
+
+**`enqueue (stream key topic payload)`** - Record a text event in the current DB:WITH-TRANSACTION. Return its stream
+position and true if new. An identical retry returns the original position
+and NIL, even after delivery. Different content signals EVENT-KEY-CONFLICT.
+
+**`install ()`** - Create the outbox tables and pending index on SQLite 3.35+ or PostgreSQL.
+Run at installation or startup outside a transaction. Existing events survive.
+
+**`pending-count (stream)`** - Count all unacknowledged events in STREAM, including retries and active leases.
+
+---
+
 ## Session Persistence - database-backed session store
 
 Package: `fluxion.session.db`

@@ -25,7 +25,7 @@ Beyond the reactive UI, Fluxion provides the full application stack as modular A
 
 Read the [architecture](ARCHITECTURE.org) and [Lattice semantics](LATTICE.org)
 for the framework boundaries, behavioural guarantees and design trade-offs.
-The [development roadmap](ROADMAP.org) tracks the next three priorities.
+The [development roadmap](ROADMAP.org) tracks completed and upcoming work.
 The [developer experience plan](DEVELOPER-EXPERIENCE.org) describes the
 application and deployment exercises we want each release to pass.
 For reactive computation without the web stack, load
@@ -78,6 +78,7 @@ Preload the systems you intend to test before entering the offline sandbox.
 
 ```bash
 tools/test-postgres                      # initdb, pg_ctl and createdb on PATH
+tools/test-outbox                        # process exits and file-backed SQLite recovery
 tools/test-transports                    # independent ASDF loads and listener checks
 tools/test-browser                       # Node, playwright-core and Chromium
 tools/benchmark-http                     # Node 22+; keep other load tests idle
@@ -160,6 +161,7 @@ fluxion/
 | `fluxion/client` | Parenscript browser runtime |
 | `fluxion/db` | Database abstraction layer and query DSL |
 | `fluxion/db-reactive` | Commit-driven Lattice query cells, independent of HTTP and database drivers |
+| `fluxion/outbox` | [Durable application events](GUIDE.md#durable-application-events) for SQLite and PostgreSQL |
 | `fluxion/db-sqlite` | SQLite backend |
 | `fluxion/db-pg` | PostgreSQL backend |
 | `fluxion/rdb` | Relational extension: joins and raw SQL |

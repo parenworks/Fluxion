@@ -54,8 +54,8 @@
 
 ## Future / Architectural
 
-- [ ] **Per-session cell locks** - replace global cell lock with per-session
-      locks for better concurrency.
+- [x] **Per-session cell locks** - select `:reactive-scope :session` for
+      independent graphs with their own locks. Shared remains the default.
 - [x] **Component composition/nesting** - parent/children/session back-pointers,
       add-child/remove-child, component-root, find-child, propagate-session.
       30 tests covering nesting, reparenting, session propagation, rendering.

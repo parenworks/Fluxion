@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Three fresh Lisp images, one private file-backed database. No live services.
+set -eu
+exec bwrap --die-with-parent --unshare-net --ro-bind / / --dev /dev \
+  --proc /proc --tmpfs /tmp --setenv XDG_CACHE_HOME /tmp/cache \
+  bash -seu -- "$@" <<'SCRIPT'
+if (( $# == 0 )); then set -- sbcl --non-interactive; fi
+for stage in commit receive recover; do
+  case "$stage" in
+    commit) expected=41 ;;
+    receive) expected=42 ;;
+    recover) expected=0 ;;
+  esac
+  actual=0
+  FLUXION_OUTBOX_TEST=$stage "$@" --eval '(require :asdf)' \
+    --eval '(push (truename "./") asdf:*central-registry*)' \
+    --eval '(asdf:load-system "fluxion/outbox")' \
+    --eval '(asdf:load-system "fluxion/db-sqlite")' \
+    --load tools/outbox-recovery.lisp </dev/null || actual=$?
+  if [[ $actual != "$expected" ]]; then
+    echo "$stage: expected exit $expected, got $actual" >&2
+    exit 1
+  fi
+  echo "PASS outbox $stage (exit $actual)"
+done
+SCRIPT

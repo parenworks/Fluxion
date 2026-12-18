@@ -154,6 +154,11 @@
     :components
     ((:file "rdb")))))
 
+(defsystem "fluxion/outbox"
+  :description "Transactional application events and leased, ordered delivery for SQL backends."
+  :depends-on ("fluxion/rdb")
+  :components ((:file "db/outbox")))
+
 (defsystem "fluxion/db-kairos"
   :description "Native Kairos transactions and temporal Datalog, not SQL."
   :depends-on ("fluxion/db" "kairos" "bordeaux-threads")
@@ -305,7 +310,7 @@
   :perform (test-op (op system)
              (unless (uiop:symbol-call :fluxion.db.tests :run-db-tests)
                (error "Fluxion database regression suite failed.")))
-  :depends-on ("fluxion/db" "fluxion/db-reactive" "fluxion/rdb" "fluxion/db-sqlite"
+  :depends-on ("fluxion/db" "fluxion/db-reactive" "fluxion/rdb" "fluxion/db-sqlite" "fluxion/outbox"
                "fluxion/session-db" "fluxion/user" "fluxion/auth"
                "fluxion/ban" "fluxion/rate"
                "fluxion/cache" "fluxion/profile" "fluxion/mail"
@@ -322,6 +327,7 @@
      (:file "test-db-query")
      (:file "test-db-contract")
      (:file "test-db-reactive")
+     (:file "test-outbox")
      (:file "test-db-model")
      (:file "test-rdb")
      (:file "test-session-store")

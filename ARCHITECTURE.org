@@ -28,6 +28,7 @@ opening a database or loading either database driver.
   fluxion/hunchentoot -------------+--> fluxion/web --> fluxion/core --> fluxion/lattice
   fluxion/client --> fluxion/core
   fluxion/db-reactive --> fluxion/lattice + fluxion/db
+  fluxion/outbox --> fluxion/rdb --> fluxion/db
   fluxion/session-db --> fluxion/web + fluxion/db
   fluxion/auth    -->  fluxion/web + fluxion/user --> fluxion/db
   fluxion/db-pg     --+
@@ -43,6 +44,7 @@ opening a database or loading either database driver.
 | db-sqlite, db-pg | Driver and SQL dialect | UI scheduling |
 | db-kairos | Native Datalog, temporal views, datom commits | SQL collection emulation |
 | db-reactive | Per-backend query subscriptions and refresh | SQL parsing, change feeds, durable delivery |
+| outbox | Transactional SQL events, stream order and retry leases | Worker scheduling, sink deduplication, browser delivery |
 | migrate | Schema version transitions | Application startup policy |
 | session-db | Persistent session adapter | Component instances, queues |
 | user, auth, ban, profile | Optional application services | The cell graph |
@@ -215,6 +217,22 @@ do not blindly repeat the command. For crash recovery use a durable outbox
 written with the business data and an idempotent consumer. An in-memory
 callback cannot provide durable delivery. Where several writers can finish
 out of order, compare durable revisions before replacing a newer projection.
+
+** Durable application events
+
+[[file:db/outbox.lisp][The SQL outbox]] stores a stable event key, topic and payload with the
+application write. Each stream has a transactional counter row. PostgreSQL
+writers for the same stream cannot expose a later position before an
+earlier writer finishes. Positions may have gaps on duplicate submissions.
+Use consistent stream order when writing several streams in one transaction.
+
+One conditional update claims the first unfinished row, never skipping a
+leased or delayed head. Each claim increments the attempt number. A second
+conditional update checks that number to acknowledge or reschedule after
+the handler returns. Only the current attempt can update the row. External
+effects remain the consumer's responsibility. The [[file:tools/test-outbox][process exit test]] covers
+both loss of the writer after commit and loss of the worker after a durable
+effect but before acknowledgement. See [[file:GUIDE.md][the guide]] for limits and usage.
 
 ** Commit-driven projections
 

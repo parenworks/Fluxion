@@ -86,9 +86,11 @@ browser acknowledgement are outside the capture boundary.
 
 * P3 - Delivery, comparison and distribution
 
-** TODO Durable application event delivery
-Test recovery from a process exit after commit but before publication.
-Define retry, ordering and idempotency semantics.
+** DONE Durable application event delivery
+[[file:db/outbox.lisp][SQL outbox]] for SQLite and PostgreSQL: ordered streams, leased retries
+and stable keys for idempotent consumers. [[file:tools/test-outbox][Three-process recovery test]]
+covers exit after commit and after a receiver commits before acknowledgement.
+Application events, not browser replay. See [[file:GUIDE.md][the guide]] for scope and limits.
 
 ** TODO Comparative benchmarks against other web frameworks
 Match application behaviour, payloads, hardware, concurrency and warm-up.

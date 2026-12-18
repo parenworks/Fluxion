@@ -6,7 +6,7 @@
 ;;;;
 ;;;; Usage:
 ;;;;   (ql:quickload '(:fluxion :fluxion/client
-;;;;                   :fluxion/db-sqlite :fluxion/db-kairos :fluxion/db-reactive :fluxion/rdb
+;;;;                   :fluxion/db-sqlite :fluxion/db-kairos :fluxion/db-reactive :fluxion/rdb :fluxion/outbox
 ;;;;                   :fluxion/session-db :fluxion/user :fluxion/auth
 ;;;;                   :fluxion/ban :fluxion/rate :fluxion/cache :fluxion/mail
 ;;;;                   :fluxion/profile :fluxion/log :fluxion/config :fluxion/api
@@ -30,7 +30,7 @@
     "FLUXION.VALIDATION" "FLUXION.HOOKS" "FLUXION.LOG" "FLUXION.CONFIG" "FLUXION.API"
     "FLUXION.CLIENT" "FLUXION"
     "FLUXION.DB" "FLUXION.DB.QUERY" "FLUXION.DB.MODEL"
-    "FLUXION.DB.REACTIVE" "FLUXION.DB.KAIROS" "FLUXION.RDB" "FLUXION.SESSION.DB"
+    "FLUXION.DB.REACTIVE" "FLUXION.DB.KAIROS" "FLUXION.RDB" "FLUXION.OUTBOX" "FLUXION.SESSION.DB"
     "FLUXION.USER" "FLUXION.AUTH"
     "FLUXION.BAN" "FLUXION.RATE"
     "FLUXION.CACHE" "FLUXION.MAIL" "FLUXION.PROFILE"
@@ -57,6 +57,7 @@
     ("FLUXION.DB.REACTIVE" . "Reactive queries - commit-driven Lattice projections")
     ("FLUXION.DB.KAIROS" . "Kairos - native temporal reads and transaction integration")
     ("FLUXION.RDB" . "Relational Extension - joins between collections, raw SQL queries")
+    ("FLUXION.OUTBOX" . "Durable application events - SQL outbox and leased delivery")
     ("FLUXION.SESSION.DB" . "Session Persistence - database-backed session store")
     ("FLUXION.USER" . "User System - accounts, extensible fields, hierarchical permissions")
     ("FLUXION.AUTH" . "Authentication - login/logout, session-to-user binding, hooks")

@@ -1165,6 +1165,73 @@ callback. Callbacks run in order, outside the backend transaction. An error
 stops subsequent callbacks but cannot reverse the commit. Re-read the data
 to recover. These callbacks are not a durable event queue.
 
+## Durable application events
+
+Use `fluxion/outbox` when an application event must survive the writer
+exiting immediately after commit. This optional system works with PostgreSQL
+and SQLite 3.35 or later. Use a file-backed SQLite database for persistence.
+It does not load a listener or start a background worker.
+
+Run this example in a fresh directory. Run it again against the same file
+to check that neither the item nor its event is duplicated.
+
+```lisp
+(asdf:load-system "fluxion/db-sqlite")
+(asdf:load-system "fluxion/outbox")
+
+(let ((fxdb:*backend* nil))
+  (fxdb:with-connection ((fluxion.db.sqlite:make-sqlite-backend :database "tasks.db"))
+    (fluxion.outbox:install)
+    (fxdb:create "tasks" '((title :text)) :if-exists :ignore)
+    (fxdb:with-transaction ()
+      (multiple-value-bind (position new-p)
+          (fluxion.outbox:enqueue "audit" "task-42-created" "task.created" "Review release")
+        (declare (ignore position))
+        (when new-p
+          (fxdb:insert "tasks" '(("title" . "Review release"))))))
+    ;; This can instead run in another process connected to the same file.
+    (fluxion.outbox:deliver-next
+     "audit" (lambda (key topic payload attempt)
+               (format t "~&~A ~A ~A (attempt ~D)~%" key topic payload attempt)))
+    (assert (= 1 (fxdb:count "tasks" (fxdb:query :all))))
+    (assert (zerop (fluxion.outbox:pending-count "audit")))))
+```
+
+`install` creates two private tables and a pending-event index. Run it
+outside a transaction. `enqueue` requires `fxdb:with-transaction` on the
+same backend as the business write. A rollback discards both. Keys are
+unique within a stream. Use a stable key across command retries. An identical
+retry returns the original position and `nil`; changed topic or payload
+signals `fluxion.outbox:event-key-conflict`. This does not undo arbitrary
+business writes on a retry: guard those writes as in the example.
+
+**Worker contract**
+
+- Call `deliver-next` outside a transaction. It claims the oldest unfinished
+  event, commits the claim, then calls the handler outside the database
+  lock. Any normal return, including `nil`, means success. Signal an error
+  for failure. The error propagates after scheduling a retry.
+- A worker gets `:delivered` after acknowledgement, `:superseded` if a
+  newer attempt owns the event, or `nil` if nothing is ready. Poll again
+  after a delay on idle or failure. `pending-count` includes leased and
+  delayed events. A stalled head blocks its stream, not other streams.
+- `:retry-seconds` defaults to 5. Process exit or non-local escape leaves
+  the event leased until `:lease-seconds` elapses (default 60). Use
+  synchronised worker clocks and a lease longer than normal handler time.
+  Slow attempts can overlap after expiry. A stale worker cannot acknowledge
+  a newer attempt, but Fluxion cannot retract an external side effect.
+- Delivery is **at least once** when workers keep retrying and the receiver
+  eventually succeeds. The printing example can print twice after a crash.
+  For durable effects, atomically record `(stream, key)` with the effect at
+  the receiver, or pass the key to a service that supports idempotency.
+  See [the recovery fixture](tools/outbox-recovery.lisp) for an example.
+
+There is one acknowledgement per event, not one per subscriber. Use
+separate streams for independent consumers. There is no automatic expiry,
+dead-letter policy or pruning: acknowledged rows retain keys and payloads.
+Size the store accordingly and avoid storing secrets. This is not browser
+SSE replay or a native Kairos queue.
+
 ## Reactive queries
 
 Use a query cell for state you can reconstruct from the database, not
