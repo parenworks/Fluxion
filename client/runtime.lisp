@@ -160,6 +160,12 @@ even after user interaction (setAttribute alone does not update the display)."
 
     (defun fluxion-morph-children (old-el new-el)
       "Morph the child nodes of OLD-EL to match those of NEW-EL."
+      ;; A full snapshot (including a parent morph) must use the same row
+      ;; identity as incremental updates, never a positional child diff.
+      (when (chain new-el (has-attribute "data-fluxion-keyed"))
+        (let ((rows (chain -array (from (@ new-el children)))))
+          (fluxion-reconcile-rows old-el rows (chain rows (map fluxion-row-key))))
+        (return-from fluxion-morph-children))
       (let ((old-children (@ old-el child-nodes))
             (new-children (@ new-el child-nodes))
             (i 0))
@@ -191,8 +197,12 @@ even after user interaction (setAttribute alone does not update the display)."
       (chain root (query-selector-all "[data-fluxion-draft]")
              (for-each
               (lambda (field)
-                (let ((key (chain field (get-attribute "data-fluxion-draft"))))
-                  (when (and key (or (string= (@ field tag-name) "TEXTAREA")
+                (let ((key (chain field (get-attribute "data-fluxion-draft")))
+                      (row (chain field (closest "[data-fluxion-key]"))))
+                  ;; Nested rows capture their own drafts, even if every row
+                  ;; uses the same field names.
+                  (when (and (not (and row (not (= row root)) (chain root (contains row))))
+                             key (or (string= (@ field tag-name) "TEXTAREA")
                                      (and (string= (@ field tag-name) "INPUT")
                                           (string= (@ field type) "text"))))
                     (funcall callback field key)))))))
@@ -206,6 +216,7 @@ even after user interaction (setAttribute alone does not update the display)."
                      (set key (create :value (@ field value)
                                       :focused (= field (@ document active-element))
                                       :start (@ field selection-start)
+                                      :direction (@ field selection-direction)
                                       :end (@ field selection-end)))))))
         (fluxion-morph-nodes old-el new-el)
         (when (> (@ drafts size) 0)
@@ -216,7 +227,95 @@ even after user interaction (setAttribute alone does not update the display)."
                   (setf (@ field value) (@ draft value))
                   (when (@ draft focused)
                     (chain field (focus))
-                    (chain field (set-selection-range (@ draft start) (@ draft end)))))))))))
+                    (chain field (set-selection-range (@ draft start) (@ draft end)
+                                                      (@ draft direction)))))))))))
+
+    (defun fluxion-row-key (el)
+      (chain el (get-attribute "data-fluxion-key")))
+
+    (defun fluxion-stable-rows (root order)
+      ;; The longest increasing subsequence of old positions is exactly
+      ;; the set of retained nodes we can leave attached without moving.
+      (let ((positions (new (-map))) (tails (array)) (previous (array))
+            (stable (new (-set))))
+        (chain -array (from (@ root children))
+               (for-each (lambda (row index)
+                           (chain positions (set (fluxion-row-key row) index)))))
+        (chain order
+               (for-each
+                (lambda (key index)
+                  (when (chain positions (has key))
+                    (let ((pos (chain positions (get key)))
+                          (low 0) (high (@ tails length)))
+                      (loop while (< low high) do
+                        (let ((mid (chain -math (floor (/ (+ low high) 2)))))
+                          (if (< (chain positions (get (aref order (aref tails mid)))) pos)
+                              (setf low (+ mid 1))
+                              (setf high mid))))
+                      (setf (aref previous index) (if (> low 0) (aref tails (- low 1)) -1))
+                      (setf (aref tails low) index))))))
+        (let ((index (aref tails (- (@ tails length) 1))))
+          (loop while (>= index 0) do
+            (chain stable (add (aref order index)))
+            (setf index (aref previous index))))
+        stable))
+
+    (defun fluxion-reconcile-rows (root changes order)
+      (let ((rows (new (-map)))
+            (focused (@ document active-element)))
+        (chain -array (from (@ root children))
+               (for-each (lambda (row)
+                           (chain rows (set (fluxion-row-key row) row)))))
+        (chain changes
+               (for-each
+                (lambda (fresh)
+                  (let* ((key (fluxion-row-key fresh))
+                         (row (chain rows (get key))))
+                    (if row
+                        (fluxion-morph-with-drafts row fresh)
+                        (progn
+                          (setf row (chain fresh (clone-node t)))
+                          (chain rows (set key row))))
+                    (fluxion-bind-actions row)))))
+        (when order
+          (let ((wanted (new (-set order))))
+            (chain rows (for-each (lambda (row key)
+                                    (unless (chain wanted (has key))
+                                      (chain row (remove)))))))
+          (let ((stable (fluxion-stable-rows root order)) (anchor nil)
+                (index (@ order length)))
+            ;; Work from the end so the next sibling is already in place.
+            (loop while (> index 0) do
+              (decf index)
+              (let* ((key (aref order index)) (row (chain rows (get key))))
+                (unless row (throw (new (-error "Missing keyed row"))))
+                (unless (chain stable (has key))
+                  (if (and (@ root move-before) (= (@ row parent-node) root))
+                      (chain root (move-before row anchor))
+                      (chain root (insert-before row anchor))))
+                (setf anchor row))))
+          ;; insertBefore may blur a moved input on older browsers.
+          (when (and focused (chain root (contains focused))
+                     (not (= focused (@ document active-element))))
+            (let ((start (@ focused selection-start)) (end (@ focused selection-end))
+                  (direction (@ focused selection-direction)))
+              (chain focused (focus (create :prevent-scroll t)))
+              (when (and (@ focused set-selection-range) (not (= start nil)))
+                (chain focused (set-selection-range start end direction))))))))
+
+    (defun fluxion-handle-keyed (data)
+      (let ((root (fluxion-qs (@ data selector))))
+        (when root
+          (let ((version (parse-int (chain root (get-attribute "data-fluxion-keyed")) 10)))
+            ;; A reconnect snapshot may already cover an in-flight delta.
+            (when (<= (@ data to) version) (return-from fluxion-handle-keyed))
+            (unless (= version (@ data from))
+              (throw (new (-error "Keyed collection needs a fresh snapshot"))))
+            (let ((template (chain document (create-element "template"))))
+              (setf (@ template inner-h-t-m-l) (chain (@ data rows) (join "")))
+              (fluxion-reconcile-rows root (chain -array (from (@ template content children)))
+                                      (@ data order)))
+            (chain root (set-attribute "data-fluxion-keyed" (@ data to)))))))
 
     (defun fluxion-patch-morph (selector fragment)
       "Morph the element matching SELECTOR to match FRAGMENT.
@@ -372,6 +471,7 @@ A lost response is not proof the server failed to commit. Never resubmit."
       "Dispatch a parsed SSE event to the appropriate handler."
       (cond
         ((string= event-type "fluxion-patch")    (fluxion-handle-patch data))
+        ((string= event-type "fluxion-keyed")    (fluxion-handle-keyed data))
         ((string= event-type "fluxion-remove")   (fluxion-handle-remove data))
         ((string= event-type "fluxion-append")   (fluxion-handle-append data))
         ((string= event-type "fluxion-prepend")  (fluxion-handle-prepend data))
@@ -722,7 +822,7 @@ Uses exponential backoff with jitter on connection failure."
                   (chain source (close))
                   (setf *fluxion-event-source* nil)
                   (fluxion-schedule-reconnect))))
-        (chain (array "fluxion-patch" "fluxion-remove" "fluxion-append" "fluxion-prepend"
+        (chain (array "fluxion-patch" "fluxion-keyed" "fluxion-remove" "fluxion-append" "fluxion-prepend"
                       "fluxion-signals" "fluxion-script" "fluxion-redirect"
                       "fluxion-sync" "fluxion-cursor" "fluxion-expired")
                (for-each

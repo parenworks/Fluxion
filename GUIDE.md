@@ -304,6 +304,65 @@ IDs, for initial load, reconnect and overflow. Only reuse a batch across
 sessions when all recipients may see exactly the same content. The
 [task board](tools/compare/board.lisp) shows this for fixed public rows.
 
+### Reactive keyed collections
+
+Use `fx:make-keyed-collection` when rows can move, appear or disappear.
+Register a fresh component per session and include its `fx:render` output
+in the initial page. Rebuild and deploy `fluxion.js` with
+`(fluxion.client:build-client)` before enabling this component. Older
+clients do not understand `fluxion-keyed` events.
+
+```lisp
+(defun task-label (item)
+  (spinneret:with-html-string
+    (:span (second item))
+    (:input :type "text" :data-fluxion-draft "note" :value "")))
+
+(defun install-task-list (app)
+  (fx:register-component-factory app "tasks"
+    (lambda ()
+      (fx:make-keyed-collection
+        :id "tasks" :tag :ol
+        :source (fx:make-cell '((12 "Review") (19 "Release")))
+        :key #'first :render #'task-label))
+    :recover t))
+
+;; In the page handler:
+(fx:render (fx:session-component session "tasks"))
+
+;; In an action, move task 19 to the top and add task 23:
+(let ((list-view (fx:session-component session "tasks")))
+  (setf (fx:cell-value (fx:collection-source list-view))
+        '((19 "Release") (12 "Review") (23 "Deploy")))
+  nil) ; The collection already publishes via SSE.
+```
+
+`:selector "#tasks"` is equivalent to `:id "tasks"`. Use a simple ID
+starting with an ASCII letter or underscore, then letters, digits,
+underscores or hyphens. `:ul` (default) and `:ol` wrap each row in `li`;
+`:div` uses `div` rows. Return the row's **inner** HTML. Fluxion inserts
+it as trusted markup, so escape all user values as in `task-label`.
+
+Use immutable sequences and replace changed items. The key function must
+return a nonempty string or integer unique within the list. `12` and
+`"12"` name the same row. Never use a position or recycle an identity for
+a different record. Renderers must be pure functions of the item: `equal`
+items reuse cached HTML. Include other display dependencies in the item,
+for example via a computed source. An invalid key or failed renderer
+signals an error without publishing a partial list. It does not roll back
+the source cell. Correct the source to resume from the last good view.
+
+The mounted component owns its subscription, not the source. Use a
+session-specific source for private data. The recovery predicate controls
+snapshots only, not live updates. Authorise the data before it enters the
+source. `:recover t` above is for public example rows.
+
+Draft names are local to each keyed row. Use unique names within a row
+and keep the field structure stable. Moving a row retains its DOM node;
+removing it discards its local draft. A full page reload, changing the
+row key or replacing the collection root is not draft persistence.
+See the [payload measurements](BENCHMARKS.md#p32b-keyed-collection-payloads).
+
 ---
 
 ## Server Push Patterns

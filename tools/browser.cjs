@@ -2,6 +2,82 @@
 const assert = require('node:assert/strict');
 const {chromium} = require('playwright-core');
 
+async function checkKeyed(page) {
+  const root = page.locator('#rows');
+  const token = await page.locator('meta[name=fluxion-csrf]').getAttribute('content');
+  const order = () => root.evaluate(el => [...el.children].map(row => row.dataset.fluxionKey));
+  const post = async (action, revision) => {
+    const result = await page.request.post(new URL('/test/' + action, page.url()).href,
+      {headers: {'X-CSRF-Token': token}, data: {}});
+    assert.equal(result.status(), 200);
+    if (revision) await page.locator(`#rows[data-fluxion-keyed="${revision}"]`).waitFor();
+  };
+  // The counter page has no collection. Mount its target, then request
+  // the server's real full snapshot without replacing the page.
+  await page.evaluate(() => {
+    document.body.insertAdjacentHTML('beforeend', '<ul id="rows"></ul>');
+    fluxionReconnect();
+  });
+  await page.locator('#rows[data-fluxion-keyed="0"]').waitFor();
+  assert.deepEqual(await order(), ['1', '2', '3']);
+  await page.evaluate(() => {
+    const rows = document.querySelector('#rows');
+    window.first = rows.children[0].querySelector('input');
+    window.second = rows.children[1].querySelector('input');
+    window.first.value = 'first draft';
+    window.second.value = 'second draft';
+    window.second.focus();
+    window.second.setSelectionRange(1, 5, 'backward');
+    window.relocations = 0;
+    for (const name of ['moveBefore', 'insertBefore']) {
+      const move = rows[name];
+      if (move) rows[name] = function (node, anchor) {
+        if (node.parentNode === this) window.relocations++;
+        return move.call(this, node, anchor);
+      };
+    }
+    window.moves = [];
+    FLUXIONEVENTSOURCE.addEventListener('fluxion-keyed', e => window.moves.push(JSON.parse(e.data)));
+  });
+  const intact = async () => {
+    assert.deepEqual(await page.evaluate(() => [
+      first === document.querySelector('[data-fluxion-key="1"] input'),
+      second === document.querySelector('[data-fluxion-key="2"] input'),
+      second === document.activeElement, second.selectionStart, second.selectionEnd,
+      second.selectionDirection, first.value, second.value,
+    ]), [true, true, true, 1, 5, 'backward', 'first draft', 'second draft']);
+  };
+  await post('move', 1);
+  assert.deepEqual(await order(), ['2', '3', '1']);
+  assert.equal(await page.evaluate(() => window.relocations), 1);
+  await intact();
+  await post('insert', 2);
+  assert.deepEqual(await order(), ['4', '2', '1']);
+  assert.deepEqual(await page.evaluate(() => moves.map(m => m.rows.length)), [0, 2]);
+  assert.equal(await root.locator('span').nth(1).innerText(), 'revised');
+  await intact();
+  await page.evaluate(() => {
+    // Force the fallback when the focused node moves during recovery.
+    document.querySelector('#rows').moveBefore = undefined;
+    FLUXIONEVENTSOURCE.close();
+  });
+  await post('reorder');
+  assert.deepEqual(await order(), ['4', '2', '1']);
+  await page.evaluate(() => fluxionReconnect());
+  await page.locator('#rows[data-fluxion-keyed="3"]').waitFor();
+  assert.deepEqual(await order(), ['2', '4', '1']);
+  assert.equal(await page.evaluate(() => window.relocations), 2);
+  await intact();
+  await post('delete', 4);
+  assert.deepEqual(await order(), ['1', '4']);
+  assert.equal(await page.evaluate(() => second.isConnected), false);
+  assert.equal(await root.locator('input').first().inputValue(), 'first draft');
+  await root.locator('[data-fluxion-key="4"] button').click();
+  await page.locator('#rows[data-fluxion-keyed="5"]').waitFor({state: 'attached'});
+  assert.deepEqual(await order(), []);
+  console.log('PASS keyed moves, insert, update, draft isolation, selection, gap, delete and empty');
+}
+
 async function checkRecovery(page, counter) {
   const context = page.context();
   const token = await page.locator('meta[name=fluxion-csrf]').getAttribute('content');
@@ -134,6 +210,7 @@ async function check() {
       const before = await tab.locator('.clock-value').innerText();
       await tab.waitForFunction(old => document.querySelector('.clock-value').innerText !== old, before);
     }));
+    await checkKeyed(page);
     await checkRecovery(page, counter);
     assert.match(await negative.innerText(), /Count: -1 /);
     assert.deepEqual(errors, []);

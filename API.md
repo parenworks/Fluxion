@@ -22,11 +22,26 @@ Slots:
 - **`children`** - List of child components nested inside this component.
 - **`session-ref`** - Back-pointer to the owning session. Set during session creation.
 
+### Class: `keyed-collection`
+
+A session component that reconciles an ordered sequence by stable row key.
+
+Slots:
+
+- **`source`**
+- **`key`**
+- **`renderer`**
+- **`tag`**
+- **`lock`**
+- **`view`**
+
 ### Generic Functions
 
 **`add-child (parent child)`** - Add CHILD as a nested child of PARENT.
 Sets the child's parent back-pointer and propagates the session reference.
 If CHILD was previously parented elsewhere, it is removed from the old parent first.
+
+**`collection-source (collection)`** - Return the Lattice cell supplying COLLECTION's ordered items.
 
 **`component-children (component)`** - List of child components nested inside this component.
 
@@ -116,6 +131,12 @@ Example:
 **`clear-dirty (component)`** - Clear the dirty flag on COMPONENT.
 
 **`component-selector (component)`** - Return the CSS selector string that targets COMPONENT's root element.
+
+**`make-keyed-collection (&key id selector source key render (tag ul))`** - Create a collection rooted at ID or SELECTOR (a simple #id). SOURCE is
+a cell of immutable sequences. KEY returns a unique string or integer.
+RENDER returns trusted inner HTML for an item, reused for EQUAL items.
+TAG is :UL or :OL with LI rows, or :DIV with DIV rows. Register a fresh
+instance per session with an appropriate recovery policy.
 
 **`mark-dirty (component)`** - Mark COMPONENT as needing re-rendering.
 
@@ -922,6 +943,8 @@ Slots:
 
 **`+patch-elements+`** *(variable)* - SSE event type string for DOM patch operations.
 
+**`+patch-keyed+`** *(variable)* - SSE event for a keyed collection's changed rows and optional new order.
+
 **`+patch-signals+`** *(variable)* - SSE event type string for updating client-side signals.
 
 **`+prepend-elements+`** *(variable)* - SSE event type string for prepending child elements.
@@ -1407,6 +1430,7 @@ This package re-exports symbols from other Fluxion packages for convenience. All
 
 - `add-child`
 - `clear-dirty`
+- `collection-source`
 - `component`
 - `component-children`
 - `component-connected`
@@ -1421,6 +1445,8 @@ This package re-exports symbols from other Fluxion packages for convenience. All
 - `defcomponent`
 - `find-child`
 - `handle-action`
+- `keyed-collection`
+- `make-keyed-collection`
 - `mark-dirty`
 - `patch-component`
 - `remove-child`

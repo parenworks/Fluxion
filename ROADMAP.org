@@ -102,9 +102,10 @@ Paced local edits, not saturation, persistent disk or WAN measurements.
 [[file:BENCHMARKS.md][Matched trials]] reduced six-viewer traffic by 30.4% with unchanged RSS.
 Rendering boundaries are explicit, not inferred from application code.
 
-** TODO P3.2b Reactive keyed collections
-Handle insertions, removals and reordering without losing row identity,
-focus or drafts. Keep complete authorised snapshots for recovery.
+** DONE P3.2b Reactive keyed collections
+[[file:GUIDE.md][Session-owned keyed rows]] preserve identity, focus and row-local drafts
+through reorder and gap recovery. [[file:BENCHMARKS.md][Payload measurements]] distinguish
+changed rows from structural edits, which still transmit all keys.
 
 ** TODO P3.2c Patch encoding and network efficiency
 Measure remaining envelope and transport costs before changing the

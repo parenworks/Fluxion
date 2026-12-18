@@ -33,6 +33,7 @@
      (:file "events")
      (:file "signals")
      (:file "components")
+     (:file "keyed-collection")
      (:file "render")
      (:file "validation")))))
 
@@ -95,6 +96,7 @@
      (:file "test-lifecycle")
      (:file "test-composition")
      (:file "test-components")
+     (:file "test-keyed-collection")
      (:file "test-tracing")
      (:file "test-server")
      (:file "test-router")

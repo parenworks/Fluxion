@@ -172,6 +172,31 @@ the factories, then call =fluxion.session.db:restore-sessions= once before
 accepting requests. Expired records are collected before remounting. The
 clock for expiry is not the reactive epoch.
 
+** Keyed collections
+
+A [[file:src/keyed-collection.lisp][keyed collection]] retains one published view per mounted component:
+source version, visible revision, ordered keys and a map of items and
+rendered rows. Its owned effect reads the latest source snapshot and
+builds a candidate outside the graph and view locks. If another writer
+published first, retry against that view. Publish to the session queue
+and swap the view under the collection lock. No user rendering or socket
+I/O occurs there. Disposal detaches the effect and releases the view.
+
+=fluxion-keyed= sends =from= and =to= collection revisions, changed row
+HTML and, only for structural changes, the complete =order= of keys.
+The revision advances on visible changes, not every source write. It is
+distinct from the session cursor. An already covered delta is ignored;
+a gap takes the normal reconnect path. Register an authorised recovery
+root so a full snapshot can restore the collection after a gap or overflow.
+
+The [[file:client/runtime.lisp][browser runtime]] matches direct children by key, not CSS selectors.
+For structural edits it keeps a longest increasing subsequence of old
+positions and moves the remaining retained rows, inserting new nodes
+from right to left. Full morph snapshots use the same reconciliation.
+Rows are HTML fragments, not independently mounted CLOS components.
+Snapshot comparison scans the sequence and retained state is linear in
+the number of items plus rendered HTML. This is not virtual scrolling.
+
 * Durable changes versus reactive changes
 
 ** Contract: publish only committed data

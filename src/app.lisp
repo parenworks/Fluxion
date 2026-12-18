@@ -277,6 +277,20 @@ session cursor but are not retained for replay."
   "Publish one SSE event. Delivery is best effort, not a durable log."
   (push-events session (list event)))
 
+(defmethod component-mounted :after ((collection keyed-collection) (session session))
+  (flet ((refresh (&optional ignored)
+           (declare (ignore ignored))
+           (fluxion.components::refresh-keyed-view
+            collection (lambda (event) (push-event session event)))))
+    (on-dispose collection
+                (lambda ()
+                  (bt:with-lock-held ((fluxion.components::collection-lock collection))
+                    (setf (fluxion.components::collection-view collection) nil))))
+    ;; Subscribe before the initial read, including for shared source cells.
+    (make-effect (list (collection-source collection))
+                 #'refresh :owner collection)
+    (refresh)))
+
 (defgeneric push-component-patch (session component &key mode)
   (:documentation "Re-render COMPONENT and push a patch event to SESSION's SSE stream."))
 

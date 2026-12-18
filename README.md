@@ -272,6 +272,11 @@ Components can be nested into parent-child trees. Every component has a `compone
 
 Patching a child independently of its parent works naturally: `(patch-component child)` targets only the child's DOM selector.
 
+For an ordered list, [keyed collections](GUIDE.md#reactive-keyed-collections)
+turn a Lattice cell into a session component. Editing an item sends just
+its row. Reordering sends keys instead of HTML and moves existing DOM
+nodes, including on recovery. Rebuild the browser runtime before use.
+
 ## Actions
 
 The `defaction` macro defines a CLOS method that handles a specific action on a component. The URL pattern is `/action/{component-id}/{action-name}`. Actions automatically mark the component dirty and send a patch after the body runs.

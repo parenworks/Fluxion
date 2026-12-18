@@ -9,6 +9,8 @@
 
 (alexandria:define-constant +patch-elements+   "fluxion-patch"   :test #'equal
   :documentation "SSE event type string for DOM patch operations.")
+(alexandria:define-constant +patch-keyed+ "fluxion-keyed" :test #'equal
+  :documentation "SSE event for a keyed collection's changed rows and optional new order.")
 (alexandria:define-constant +remove-elements+  "fluxion-remove"  :test #'equal
   :documentation "SSE event type string for DOM element removal.")
 (alexandria:define-constant +append-elements+  "fluxion-append"  :test #'equal

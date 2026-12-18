@@ -96,6 +96,30 @@ stable IDs is outside this window, as are insertion, deletion and reorder.
 or run `node tools/compare/report.cjs tools/compare/regions.jsonl` against
 the [raw trials](tools/compare/regions.jsonl).
 
+## P3.2b: keyed collection payloads
+
+The [encoded event probe](tools/keyed-payloads.lisp) edits the first
+label from `open` to `done`, then moves the first item to the end.
+Compare the UTF-8 length of one `fluxion-keyed` SSE event with one
+`fluxion-patch` morph of the same resulting collection. SBCL 2.6.11:
+
+| Rows | Edit bytes | Rotation bytes | Full morph bytes |
+| ---: | ---: | ---: | ---: |
+| 12 | 127 | 137 | 721 |
+| 100 | 127 | 578 | 5,211 |
+| 1,000 | 127 | 5,979 | 52,913 |
+
+The edit rendered one row; rotation rendered none. Structural changes
+still send all keys. These are single event sizes, **not** loopback
+traffic or timings. They exclude stream cursors, HTTP and TCP overhead.
+The constant edit size here depends on using the same key and label in
+each run. To reproduce from the project root with ASDF configured:
+
+```lisp
+(asdf:load-system "fluxion/web")
+(load "tools/keyed-payloads.lisp")
+```
+
 ## Transport scalability
 
 The original [P1.4 measurements](tools/http-baseline.jsonl) below predate
