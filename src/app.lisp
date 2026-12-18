@@ -38,6 +38,8 @@
    (component-factories :initform (make-hash-table :test 'equal)
                         :accessor app-component-factories
                         :documentation "Factory functions keyed by component-id. Called to create per-session instances.")
+   (recovery-policies :initform (make-hash-table :test 'equal)
+                      :reader app-recovery-policies)
    (actions    :initform (make-hash-table :test 'equal)
                :accessor app-actions
                :documentation "Registry of action handlers, keyed by URL path string.")
@@ -151,12 +153,18 @@ Middleware is added after creation via ADD-MIDDLEWARE."
   (setf (gethash (component-id c) (app-components app)) c)
   c)
 
-(defgeneric register-component-factory (app id factory-fn)
+(defgeneric register-component-factory (app id factory-fn &key recover)
   (:documentation "Register a factory function for per-session component creation.
 ID is the component-id string. FACTORY-FN is a function of zero arguments
-that returns a fresh component instance."))
+that returns a fresh component instance. RECOVER defaults to NIL. Set it to
+T for a public recovery root, or a predicate of (component session) that
+authorizes sending its current render on stream open and overflow."))
 
-(defmethod register-component-factory ((app fluxion-app) (id string) factory-fn)
+(defmethod register-component-factory ((app fluxion-app) (id string) factory-fn &key recover)
+  (check-type recover (or boolean function))
+  (if recover
+      (setf (gethash id (app-recovery-policies app)) recover)
+      (remhash id (app-recovery-policies app)))
   (setf (gethash id (app-component-factories app)) factory-fn)
   id)
 
@@ -208,19 +216,20 @@ of SSE events to send, or write directly to an event stream."))
     (send-event stream
                 (make-patch-event selector html :mode mode))))
 
-(defun push-event (session event)
-  "Push an SSE event to a session's persistent SSE connection.
-The event will be delivered to the browser via the EventSource stream."
-  (let ((queue (session-event-queue session)))
-    (when queue
-      (enqueue-event queue event))))
-
 (defun push-events (session events)
-  "Push multiple SSE events to a session's persistent connection."
-  (let ((queue (session-event-queue session)))
-    (when queue
-      (dolist (e events)
-        (enqueue-event queue e)))))
+  "Publish a batch to the current stream. Disconnected pushes advance the
+session cursor but are not retained for replay."
+  ;; Queue replacement and publication must agree on the cursor boundary.
+  (bt:with-lock-held ((session-stream-lock session))
+    (unless (session-closed-p session)
+      (let ((queue (session-event-queue session)))
+        (dolist (event events)
+          (let ((revision (incf (session-stream-revision session))))
+            (when queue (enqueue-event queue event revision))))))))
+
+(defun push-event (session event)
+  "Publish one SSE event. Delivery is best effort, not a durable log."
+  (push-events session (list event)))
 
 (defgeneric push-component-patch (session component &key mode)
   (:documentation "Re-render COMPONENT and push a patch event to SESSION's SSE stream."))
@@ -293,7 +302,7 @@ The event will be delivered to the browser via the EventSource stream."
               (eq session (gethash (session-id session) (app-sessions app))))
         (store-session (app-session-store app) session)))))
 
-(defun get-or-create-session (app env)
+(defun get-or-create-session (app env &key existing-only)
   "Return (values session is-new-p). Creates a new session if needed.
 Ensures per-session component instances are created from factories."
   (let ((sid (get-session-id-from-env env)))
@@ -303,7 +312,8 @@ Ensures per-session component instances are created from factories."
           (when existing
             (touch-session existing)
             (return-from get-or-create-session (values existing nil)))))))
-  (values (mount-session app (make-instance 'session :id (generate-session-id))) t))
+  (unless existing-only
+    (values (mount-session app (make-instance 'session :id (generate-session-id))) t)))
 
 ;;; -------------------------------------------------------
 ;;; Health endpoint

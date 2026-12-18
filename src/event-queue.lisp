@@ -21,6 +21,8 @@
             :accessor eq-count
             :type fixnum
             :documentation "Number of events currently in the queue.")
+   (revision :initarg :revision :initform 0 :accessor eq-revision)
+   (overflow :initform nil :accessor eq-overflow-p)
    (max-size :initarg :max-size
              :accessor eq-max-size
              :initform 1024
@@ -39,17 +41,21 @@
     (format stream "~D event~:P~:[~; CLOSED~]~@[ max=~D~]"
             (eq-count q) (eq-closed-p q) (eq-max-size q))))
 
-(defun make-event-queue (&key (max-size 1024))
+(defun make-event-queue (&key (max-size 1024) (revision 0))
   "Create a new event queue. MAX-SIZE limits buffered events (NIL for unbounded)."
-  (make-instance 'event-queue :max-size max-size))
+  (check-type max-size (or null (integer 1 *)))
+  (make-instance 'event-queue :max-size max-size :revision revision))
 
-(defun enqueue-event (queue event)
+(defun enqueue-event (queue event &optional revision)
   "Add EVENT to QUEUE in O(1) and wake any waiting reader.
 When the queue is at max-size, drops the oldest event."
   (bt:with-lock-held ((eq-lock queue))
+    (when (eq-closed-p queue) (return-from enqueue-event nil))
+    (setf (eq-revision queue) (or revision (1+ (eq-revision queue))))
     ;; Drop oldest if at capacity
     (let ((max (eq-max-size queue)))
       (when (and max (>= (eq-count queue) max))
+        (setf (eq-overflow-p queue) t)
         (setf (eq-events queue) (cdr (eq-events queue)))
         (decf (eq-count queue))
         (unless (eq-events queue)
@@ -65,13 +71,14 @@ When the queue is at max-size, drops the oldest event."
 
 (defun dequeue-all-events (queue &key (timeout 15))
   "Block until events are available or TIMEOUT seconds elapse.
-Returns the list of events (may be empty on timeout)."
+Returns events, the batch's final revision and whether any events were dropped."
   (bt:with-lock-held ((eq-lock queue))
     (when (and (null (eq-events queue))
                (not (eq-closed-p queue)))
       (bt:condition-wait (eq-condvar queue) (eq-lock queue)
                          :timeout timeout))
-    (prog1 (eq-events queue)
+    (multiple-value-prog1 (values (eq-events queue) (eq-revision queue) (eq-overflow-p queue))
+      (setf (eq-overflow-p queue) nil)
       (setf (eq-events queue) nil)
       (setf (eq-tail queue) nil)
       (setf (eq-count queue) 0))))

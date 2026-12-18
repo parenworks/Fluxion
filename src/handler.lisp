@@ -179,6 +179,117 @@ Returns a Clack response or NIL if the path is not an action route."
           method path status elapsed-ms))
 
 ;;; -------------------------------------------------------
+;;; Stream recovery
+;;; -------------------------------------------------------
+
+(defun stream-cursor (env)
+  "NIL for the original SSE protocol, an empty string for the first sync."
+  (let ((query (getf env :query-string)))
+    (when query
+      (let ((params (quri:url-decode-params query)))
+        (when (equal "1" (cdr (assoc "sync" params :test #'string=)))
+          (or (cdr (assoc "since" params :test #'string=)) ""))))))
+
+(defun stream-control (type data)
+  (format-sse-event (make-instance 'sse-event :type type :data data)))
+
+(defun stream-snapshot (app session revision reason)
+  ;; Never infer authorization from a client-supplied selector, a cached
+  ;; fragment or membership in the factory registry.
+  (let ((*current-session* session)
+        (patches nil))
+    (with-graph ((session-graph session))
+      (maphash (lambda (id policy)
+                 (let ((component (session-component session id)))
+                   (when (and component (not (disposed-p component))
+                              (or (eq t policy) (funcall policy component session)))
+                     (push (event-data (make-patch-event (component-selector component)
+                                                         (render component)))
+                           patches))))
+               (app-recovery-policies app)))
+    (stream-control "fluxion-sync"
+                    `(("revision" . ,revision) ("reason" . ,reason)
+                      ("patches" . ,(coerce (nreverse patches) 'vector))))))
+
+(defun send-stream-batch (app session queue send cursor timeout)
+  (multiple-value-bind (events revision overflow) (dequeue-all-events queue :timeout timeout)
+    (cond
+      ((eq-closed-p queue) nil)
+      ((null events) (funcall send (format nil ": keepalive~%~%")))
+      ((and cursor overflow)
+       ;; A suffix of deltas is unsafe on a stale DOM. Never replay commands.
+       (funcall send (stream-snapshot app session revision "overflow")))
+      (t
+       (dolist (event events)
+         (funcall send (format-sse-event event)))
+       ;; Keep application SSE ids intact. This marker follows the events it covers.
+       (when cursor
+         (funcall send (stream-control "fluxion-cursor" `(("revision" . ,revision)))))))))
+
+(defun stream-response (app session env cursor)
+  (multiple-value-bind (queue revision) (ensure-event-queue session)
+    ;; Install the queue before rendering so concurrent updates follow the snapshot.
+    (maphash (lambda (id c)
+               (declare (ignore id))
+               (ignore-errors (component-connected c session)))
+             (session-components session))
+    (lambda (responder)
+      (let ((writer (funcall responder
+                             '(200 (:content-type "text/event-stream"
+                                    :cache-control "no-store"
+                                    :x-accel-buffering "no"))))
+            (last-touch (get-universal-time))
+            (interval (max 1 (floor (app-session-ttl app) 2))))
+        (flet ((serve (send)
+                 (unwind-protect
+                      (handler-case
+                          (progn
+                            (when cursor
+                              (funcall send
+                                       (stream-snapshot
+                                        app session revision
+                                        (cond ((zerop (length cursor)) "initial")
+                                              ((string= cursor (write-to-string revision)) "reconnect")
+                                              (t "gap")))))
+                            (loop until (eq-closed-p queue) do
+                              (send-stream-batch app session queue send cursor (min 5 interval))
+                              (when (>= (- (get-universal-time) last-touch) interval)
+                                (touch-session session)
+                                (save-request-session app session)
+                                (setf last-touch (get-universal-time)))))
+                        (stream-error () nil)
+                        (error (e)
+                          (when (app-request-log app)
+                            (format *error-output* "~&Fluxion stream stopped: ~A~%" e))))
+                   ;; A reconnect may already own a different queue.
+                   (close-event-queue queue)
+                   (ignore-errors (funcall send nil :close t)))))
+          (if (eq (app-server app) :woo)
+              (start-woo-stream (getf env :clack.io) queue writer #'serve)
+              ;; Hunchentoot must not finalize the response before the writer exits.
+              (serve writer)))))))
+
+(defun open-session-stream (app env)
+  (let* ((cursor (stream-cursor env))
+         (session (get-or-create-session app env :existing-only cursor))
+         (*current-session* session))
+    (if session
+        (with-graph ((session-graph session))
+          (prog1 (stream-response app session env cursor)
+            (save-request-session app session)))
+        (list 200 '(:content-type "text/event-stream" :cache-control "no-store")
+              (list (stream-control "fluxion-expired" '(("reason" . "expired"))))))))
+
+(defun revisioned-response (session response)
+  ;; POST and EventSource travel on independent connections. A snapshot
+  ;; begun before this response must not overwrite the newly applied edit.
+  (let ((revision (bt:with-lock-held ((session-stream-lock session))
+                    (incf (session-stream-revision session)))))
+    (list (first response)
+          (list* :x-fluxion-revision (write-to-string revision) (second response))
+          (third response))))
+
+;;; -------------------------------------------------------
 ;;; Main Clack application handler
 ;;; -------------------------------------------------------
 
@@ -212,6 +323,9 @@ HTML page response."
           ((string= path "/favicon.ico")
            (finish-request (serve-favicon app)))
 
+          ((and (eq method :get) (string= path "/sse"))
+           (open-session-stream app env))
+
           ;; Everything else needs a session
           (t
            (multiple-value-bind (session new-session-p)
@@ -220,54 +334,6 @@ HTML page response."
                     (response
                       (with-graph ((session-graph session))
                        (cond
-                       ;; Persistent SSE stream (GET /sse)
-                       ((and (eq method :get)
-                             (string= path "/sse"))
-                        (let ((queue (ensure-event-queue session)))
-                          ;; Fire lifecycle callback on all session components
-                          (maphash (lambda (id c)
-                                     (declare (ignore id))
-                                     (ignore-errors (component-connected c session)))
-                                   (session-components session))
-                          ;; Return a streaming callback for Clack.
-                          ;; On Woo (async), we spawn a dedicated thread so
-                          ;; the event loop stays free for other requests.
-                          ;; On Hunchentoot (thread-per-connection), we must
-                          ;; block inside the callback — returning would let
-                          ;; Hunchentoot finalize the response and corrupt
-                          ;; the chunked stream the SSE writer is using.
-                          (lambda (responder)
-                            (let ((last-touch (get-universal-time))
-                                  (interval (max 1 (floor (app-session-ttl app) 2)))
-                                  (writer (funcall responder
-                                            '(200 (:content-type "text/event-stream"
-                                                   :cache-control "no-cache"
-                                                   :x-accel-buffering "no")))))
-                             (flet ((sse-loop (send)
-                                       (unwind-protect
-                                            (handler-case
-                                                (loop until (eq-closed-p queue) do
-                                                  (let ((events (dequeue-all-events queue :timeout (min 5 interval))))
-                                                    (if events
-                                                        (dolist (event events)
-                                                          (funcall send (format-sse-event event)))
-                                                        (funcall send (format nil ": keepalive~%~%")))
-                                                    ;; Busy streams never hit an idle keepalive.
-                                                    (when (>= (- (get-universal-time) last-touch) interval)
-                                                      (touch-session session)
-                                                      (save-request-session app session)
-                                                      (setf last-touch (get-universal-time)))))
-                                             (error ()
-                                               ;; Client disconnected
-                                               nil))
-                                         ;; A reconnect may already own a different queue.
-                                         (close-event-queue queue)
-                                         (ignore-errors (funcall send nil :close t)))))
-                               (if (eq (app-server app) :woo)
-                                   (start-woo-stream (getf env :clack.io) queue writer #'sse-loop)
-                                   ;; Hunchentoot/others: block the request thread
-                                   (sse-loop writer)))))))
-
                        ;; All POST routes require a valid CSRF token
                        ((and (eq method :post)
                              (not (csrf-valid-p session env)))
@@ -308,6 +374,9 @@ HTML page response."
                        (t
                         (funcall page-handler app session env))))))
                (save-request-session app session)
+               (when (and (eq method :post) (listp response) (eql 200 (first response))
+                          (plusp (hash-table-count (app-recovery-policies app))))
+                 (setf response (revisioned-response session response)))
                ;; Set session cookie on new sessions (skip for streaming responses)
                (let ((final (if (and new-session-p (listp response))
                                 (set-session-cookie response session)

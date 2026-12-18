@@ -52,6 +52,7 @@
                     :accessor session-event-queue
                     :documentation "Event queue for persistent SSE push. Created on first /sse connect.")
    (stream-lock :initform (bt:make-lock "fluxion-session-stream") :reader session-stream-lock)
+   (stream-revision :initform 0 :accessor session-stream-revision)
    (closed :initform nil :accessor session-closed-p)
    (csrf-token      :initform (generate-csrf-token)
                     :accessor session-csrf-token
@@ -85,7 +86,9 @@ terminates cleanly and does not steal events from the new connection."
       (error "Cannot reopen a discarded Fluxion session."))
     (let ((old (session-event-queue session)))
       (when old (close-event-queue old)))
-    (setf (session-event-queue session) (make-event-queue))))
+    (let ((revision (session-stream-revision session)))
+      (values (setf (session-event-queue session) (make-event-queue :revision revision))
+              revision))))
 
 (defun unmount-session (session)
   "Close the stream and dispose mounted components outside the registry lock."

@@ -188,6 +188,93 @@ Each call creates a fresh queue, closing the previous one for SSE reconnect safe
         (is (equal '(:a :b :c) events))))))
 
 ;;; -------------------------------------------------------
+;;; Stream reconciliation
+;;; -------------------------------------------------------
+
+(test recovery-snapshots-recheck-access
+  "Registration is not authorization. Opted-out components must not even render."
+  (let ((app (fx:make-fluxion-app :reactive-scope :session))
+        (allowed t))
+    (fx:register-component-factory app "public" (lambda () (make-instance 'owned-counter))
+                                   :recover t)
+    (fx:register-component-factory app "private"
+      (lambda () (make-instance 'owned-counter :id "private"))
+      :recover (lambda (component session)
+                 (assert (eq (fx:session-graph session) (fx:current-graph)))
+                 (assert (eq session (fx:component-session component)))
+                 allowed))
+    (fx:register-component-factory app "other" (lambda () (make-instance 'fx:component)))
+    (let* ((session (fluxion.server::get-or-create-session app nil))
+           (counter (fx:session-component session "public")))
+      (let ((initial (fluxion.server::stream-snapshot app session 0 "initial")))
+        (is (search "#owned" initial))
+        (is (search "#private" initial)))
+      (setf allowed nil (owned-value counter) 42)
+      (let ((fresh (fluxion.server::stream-snapshot app session 0 "reconnect")))
+        (is (search ">42<" fresh))
+        (is (not (search "#private" fresh))))
+      (fx:stop app))))
+
+(test stream-cursor-survives-disconnect-without-command-replay
+  (let* ((app (fx:make-fluxion-app :server :hunchentoot :request-log nil))
+         (session (fluxion.server::get-or-create-session app nil))
+         (old (fluxion.server:ensure-event-queue session))
+         (cookie (format nil "fluxion-sid=~A" (fluxion.server:session-id session)))
+         (event (fx:make-remove-event "#live" :id "user-42"))
+         (chunks nil))
+    (fluxion.server:close-event-queue old)
+    (fx:push-event session (fx:make-script-event "neverReplay()"))
+    (is (zerop (fluxion.server::eq-count old)))
+    (let* ((handler (fluxion.server::make-clack-app app nil))
+           (stream (funcall handler (list :path-info "/sse" :http-cookie cookie
+                                          :query-string "sync=1&since=0"))))
+      (fx:push-event session event)
+      (funcall stream
+               (lambda (headers)
+                 (declare (ignore headers))
+                 (lambda (data &key close)
+                   (unless close
+                     (push data chunks)
+                     (when (= 3 (length chunks))
+                       (fluxion.server:close-event-queue
+                        (fluxion.server:session-event-queue session))))))))
+    (is (= 3 (length chunks)))
+    (is (search "\"reason\":\"gap\"" (third chunks)))
+    (is (search "\"revision\":1" (third chunks)))
+    (is (notany (lambda (chunk) (search "neverReplay" chunk)) chunks))
+    (is (equal (fx:format-sse-event event) (second chunks)))
+    (is (search "event: fluxion-cursor" (first chunks)))
+    (is (search "\"revision\":2" (first chunks)))))
+
+(test overflow-invalidates-one-batch
+  (let* ((app (fx:make-fluxion-app))
+         (session (fluxion.server::get-or-create-session app nil))
+         (queue (fluxion.server::make-event-queue :max-size 1 :revision 7))
+         (chunks nil))
+    (flet ((drain ()
+             (fluxion.server::send-stream-batch
+              app session queue (lambda (chunk) (push chunk chunks)) "7" 0)))
+      (fluxion.server::enqueue-event queue (fx:make-remove-event "#old"))
+      (fluxion.server::enqueue-event queue (fx:make-append-event "#old" "unsafe"))
+      (drain)
+      (is (= 1 (length chunks)))
+      (is (search "\"reason\":\"overflow\"" (first chunks)))
+      (is (search "\"revision\":9" (first chunks)))
+      (is (not (search "unsafe" (first chunks))))
+      (fluxion.server::enqueue-event queue (fx:make-remove-event "#new"))
+      (drain)
+      (is (search "#new" (second chunks)))
+      (is (search "\"revision\":10" (first chunks))))))
+
+(test expired-recovery-does-not-create-a-session
+  (let* ((app (fx:make-fluxion-app :request-log nil))
+         (handler (fluxion.server::make-clack-app app nil))
+         (response (funcall handler '(:path-info "/sse" :query-string "sync=1&since=17"
+                                      :http-cookie "fluxion-sid=expired"))))
+    (is (search "event: fluxion-expired" (first (third response))))
+    (is (zerop (fluxion.server:app-session-count app)))))
+
+;;; -------------------------------------------------------
 ;;; CSRF token tests
 ;;; -------------------------------------------------------
 
