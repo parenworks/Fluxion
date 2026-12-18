@@ -6,6 +6,61 @@ reactive computation without sockets. This suite measures HTTP responses and
 SSE frames read and validated by a separate process. [Chromium checks](tools/browser.cjs)
 cover DOM behavior, not throughput.
 
+## P3.2: shared task board
+
+How long does it take for **every viewer** to see the correct board after
+one person toggles a task? The [four implementations and protocol](tools/compare/README.md)
+use the same twelve rows, single SQLite writer and browser assertions.
+This is a local comparison of the specific stacks, not a framework ranking.
+
+Four rounds per stack and viewer count, 15 warm-up edits then 100 timed
+edits per trial. All 32 trials completed without a reported error: 3,200
+measured edits and 12,800 checked viewer states. In each trial the clients
+also converged after concurrent edits, a new viewer saw the two changes
+made in its absence, and the final SQLite counters matched the driver.
+
+Milliseconds are nearest-rank p50 / p95 / p99 over 400 edits per row.
+For each edit, take the slowest viewer first. DOM measures the mutation
+that exposed the correct revision. Frame measures the first animation
+frame callback after that mutation, not painted pixels. Every viewer's
+open count and twelve task labels must also match. Resource columns are
+means across the four trials. Bytes include both directions on loopback.
+
+| Viewers | Stack | Last DOM ms | Last frame ms | Bytes/edit | Server CPU ms/edit | Server RSS MiB |
+| ---: | --- | --- | --- | ---: | ---: | ---: |
+| 2 | Fluxion / Woo | 1.6 / 1.8 / 2.0 | 5.3 / 13.7 / 16.4 | 2,256 | 0.45 | 169.8 |
+| 2 | htmx / Node | 1.8 / 2.3 / 2.6 | 9.9 / 17.2 / 18.0 | 1,894 | 0.50 | 65.0 |
+| 2 | Datastar / Node | 1.7 / 2.0 / 2.2 | 5.0 / 13.6 / 14.3 | 1,909 | 0.53 | 64.7 |
+| 2 | LiveView / Bandit | 1.1 / 1.4 / 1.6 | 5.1 / 13.4 / 13.8 | 657 | 1.17 | 115.8 |
+| 6 | Fluxion / Woo | 1.6 / 2.0 / 2.1 | 5.2 / 14.5 / 17.2 | 4,617 | 0.57 | 172.0 |
+| 6 | htmx / Node | 2.0 / 2.5 / 2.6 | 10.5 / 17.7 / 18.3 | 3,750 | 0.53 | 66.1 |
+| 6 | Datastar / Node | 1.8 / 2.2 / 2.3 | 4.6 / 13.2 / 13.8 | 3,866 | 0.57 | 66.2 |
+| 6 | LiveView / Bandit | 1.3 / 1.8 / 2.4 | 4.6 / 13.1 / 13.9 | 1,375 | 1.30 | 115.9 |
+
+At six viewers the four DOM p95s span only 0.7 ms. In individual rounds
+Fluxion's p95 ranged from 2.0 to 2.1 ms and LiveView's from 1.7 to 2.1 ms.
+The difference is too small to infer a perceptible advantage. LiveView
+sent the fewest bytes. Fluxion used about 3.4 times its traffic and had
+the largest resident process, while LiveView used more server CPU per edit.
+The Node fixtures had the smallest resident processes. RSS includes the
+loaded runtimes, compiler state and dependencies, not just session data.
+The Fluxion fixture sends a whole board fragment for one task change.
+Measure smaller patch boundaries before changing the transport.
+
+Reference environment: Intel Core i7-13620H, Linux 7.3.6, Chromium
+159.0.8154.58, Playwright 1.66.0, SBCL 2.6.11, Woo 20261129 snapshot,
+Fluxion `7d24be4`, Node 26.15.0, Elixir 1.18.4 and OTP 27. SQLite used
+the system library for Lisp and Elixir and Node's bundled library for
+the hypermedia pair. Private tmpfs, local HTTP, one Chromium process
+with isolated contexts, paced edits, no WAN or disk latency. The rejoin
+check is a fresh page, not a test of automatic offline recovery. These
+are neither saturation results nor production service targets.
+
+[Raw trials](tools/compare/baseline.jsonl) include per-viewer times,
+startup metadata, thread counts, resource deltas and rejoin timings.
+Run `node tools/compare/report.cjs` to regenerate the extended table
+without launching servers.
+
 ## Transport scalability
 
 The original [P1.4 measurements](tools/http-baseline.jsonl) below predate

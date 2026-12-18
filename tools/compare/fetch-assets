@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -eu
+cd "$(dirname "$0")"
+mkdir -p assets
+cd assets
+curl -fsSL https://cdn.jsdelivr.net/npm/htmx.org@2.0.11/dist/htmx.min.js -o htmx.js
+curl -fsSL https://cdn.jsdelivr.net/npm/htmx-ext-sse@2.2.4/sse.js -o sse.js
+curl -fsSL https://cdn.jsdelivr.net/gh/starfederation/datastar@v1.0.5/bundles/datastar.js -o datastar.js
+sha256sum -c ../assets.sha256

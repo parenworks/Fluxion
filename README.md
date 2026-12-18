@@ -69,7 +69,9 @@ For SQLite and optional services, load `fluxion/db-tests` and run
 For the shared versus isolated session comparison, load `fluxion` and
 `(load "tools/benchmark-session-graphs.lisp")`. Neither measures HTTP throughput.
 For real sockets and verified SSE deliveries see the
-[HTTP and streaming benchmark](BENCHMARKS.md).
+[HTTP and streaming benchmark](BENCHMARKS.md). The separate
+[shared board comparison](tools/compare/README.md) measures edits in
+Chromium across Fluxion, htmx, Datastar and Phoenix LiveView.
 
 The following checks require Linux, Bash, SBCL, bubblewrap and locally
 available ASDF dependencies. Run from the repository root, outside `/tmp`.

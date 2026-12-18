@@ -92,9 +92,10 @@ and stable keys for idempotent consumers. [[file:tools/test-outbox][Three-proces
 covers exit after commit and after a receiver commits before acknowledgement.
 Application events, not browser replay. See [[file:GUIDE.md][the guide]] for scope and limits.
 
-** TODO Comparative benchmarks against other web frameworks
-Match application behaviour, payloads, hardware, concurrency and warm-up.
-Publish the workloads and raw measurements alongside conclusions.
+** DONE Comparative benchmarks against other web frameworks
+[[file:tools/compare/README.md][Matched task board]] on Fluxion, htmx, Datastar and Phoenix LiveView.
+[[file:BENCHMARKS.md][Browser latency and resource results]] with [[file:tools/compare/baseline.jsonl][raw trials]] for two and six viewers.
+Paced local edits, not saturation, persistent disk or WAN measurements.
 
 ** TODO Developer tooling, examples and release packaging
 Verify installation, documented examples and upgrade paths in clean

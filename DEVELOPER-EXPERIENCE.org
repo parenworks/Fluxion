@@ -88,6 +88,11 @@ threads, bytes and errors. Publish workload scripts and raw samples.
 Keep the optional temporal-history exercise separate from the common
 workload. Report where a simpler alternative wins.
 
+The [[file:tools/compare/README.md][shared board baseline]] measures a single matched interaction in four
+stacks. See [[file:BENCHMARKS.md][results and limits]]. A fresh viewer joining after missed
+updates does not establish draft recovery. Installation time, upgrades
+and the full collaborative workflow remain release exercises.
+
 * Next implementation decision
 
 The counter now exercises a real disconnect, two missed changes, a local
