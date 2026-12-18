@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# A balanced sweep across board sizes and fan-out, not a saturation test.
+set -eu
+if (( $# == 0 )); then set -- sbcl --noinform --no-sysinit --no-userinit --non-interactive; fi
+(cd tools/compare/assets && sha256sum -c ../assets.sha256 >&2)
+export MIX_ENV=prod ERL_FLAGS="${ERL_FLAGS:-+S 2:2}"
+export WARMUP="${WARMUP:-6}" SAMPLES="${SAMPLES:-48}"
+bwrap --die-with-parent --unshare-net --ro-bind / / --dev /dev --proc /proc \
+  --tmpfs /tmp --setenv XDG_CACHE_HOME /tmp/cache bash -seu -- "$@" <<'SCRIPT'
+artifacts=(executable)
+source tools/compare/build-images
+stacks=(fluxion-production htmx datastar liveview)
+cell=0
+for tasks in ${TASKS:-12 100 1000}; do
+  for viewers in ${VIEWERS:-2 6 12 24}; do
+    for ((round=0; round<${ROUNDS:-2}; round++)); do
+      for ((i=0; i<4; i++)); do
+        # Reverse paired rounds and rotate the starting stack across cells.
+        stack=${stacks[(cell + round/2 + (round%2 ? 3-i : i)) % 4]}
+        echo "Running $stack, $tasks tasks, $viewers viewers, round $((round+1))" >&2
+        FX_TASKS="$tasks" bwrap --die-with-parent --unshare-net --ro-bind / / --dev /dev --proc /proc \
+          --tmpfs /tmp --ro-bind /tmp/images /tmp/images --setenv XDG_CONFIG_HOME /tmp/config \
+          node tools/compare/measure.cjs "$stack" "$viewers" "$((round+1))"
+      done
+    done
+    cell=$((cell+1))
+  done
+done
+SCRIPT

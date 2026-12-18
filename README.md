@@ -72,6 +72,10 @@ For real sockets and verified SSE deliveries see the
 [HTTP and streaming benchmark](BENCHMARKS.md). The separate
 [shared board comparison](tools/compare/README.md) measures edits in
 Chromium across Fluxion, htmx, Datastar and Phoenix LiveView.
+The [scaling sweep](tools/compare/README.md#scaling-sweep) uses a saved
+Fluxion executable, up to 1,000 tasks and 24 browser contexts. A separate
+[keyed exercise](tools/compare/README.md#keyed-collection-exercise) checks
+filtering, ordering and recovery with an active draft.
 
 The following checks require Linux, Bash, SBCL, bubblewrap and locally
 available ASDF dependencies. Run from the repository root, outside `/tmp`.

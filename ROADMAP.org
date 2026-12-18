@@ -122,8 +122,12 @@ per viewer for a single-label edit at 1,000 rows by 93.6%. See [[file:BENCHMARKS
 executable for this board. Median 50.5 ms ready, 119.7 MiB after 100
 edits, but 123.6 MiB after 1,000. Not a sustained 120 MiB budget.
 
-** TODO P3.2f Expanded comparative benchmarks
-Exercise larger boards, more viewers and interrupted connections.
+** DONE P3.2f Expanded comparative benchmarks
+[[file:tools/benchmark-scale][Production board sweep]]: 96 trials through 1,000 tasks and 24 viewers.
+[[file:tools/benchmark-collections][Dynamic collections]]: 720 operations plus concurrent writers and gap
+recovery. [[file:BENCHMARKS.md][Separate transport load]]: seven rates, 120 seconds of sustained
+traffic, 256 streams, slow readers and cleanup. Bulk row restoration
+and transient memory under backpressure merit further investigation.
 
 ** TODO Developer tooling, examples and release packaging
 Verify installation, documented examples and upgrade paths in clean

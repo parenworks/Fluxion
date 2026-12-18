@@ -9,6 +9,7 @@
 (defvar *board*)
 (defvar *mode*)
 (defvar *patches*)
+(defvar *tasks*)
 (defparameter *schema* (uiop:read-file-string "tools/compare/board.sql"))
 
 (defun snapshot ()
@@ -67,7 +68,7 @@
 
 (defmethod handle-action ((component board) (action (eql :toggle)) params)
   (let ((id (parse-integer (cdr (assoc :id params)))))
-    (assert (<= 1 id 12))
+    (assert (<= 1 id *tasks*))
     (bt:with-lock-held (*writer*)
       (fluxion.rdb:sql-execute "UPDATE tasks SET edits = edits + 1 WHERE id = ?" id)
       (let ((edits (snapshot)))
@@ -89,7 +90,7 @@
                             "<meta name=\"fluxion-stream\" content=\"compact-v1\">")
                :body-html
                (with-output-to-string (s)
-                 (loop for id from 1 to 12 do
+                 (loop for id from 1 to *tasks* do
                    (format s "<button data-on-click=\"/action/board/toggle?id=~D\">Toggle ~D</button>"
                            id id))
                  (write-string (render (session-component session "board")) s))))))
@@ -98,15 +99,17 @@
   ;; Only code and the schema are saved. Initialise process-owned objects
   ;; after restore, with the current environment and no saved connections.
   (setf *mode* (uiop:getenv "FX_BOARD_MODE")
+        *tasks* (parse-integer (or (uiop:getenv "FX_TASKS") "12"))
         *writer* (bt:make-lock "board updates")
         *board* (make-cell nil)
         *patches* (when (member *mode* '("targeted" "compact") :test #'equal) (make-cell nil)))
   (let ((app (make-fluxion-app :port 24002 :server :woo :request-log nil
                                :static-dir #p"/tmp/static/" :reactive-scope :session)))
+    (assert (member *tasks* '(12 100 1000)))
     (db:connect (fluxion.db.sqlite:make-sqlite-backend :database "/tmp/tasks.db"))
     (dolist (sql (uiop:split-string *schema* :separator '(#\;)))
       (when (find-if-not (lambda (c) (member c '(#\Space #\Newline #\Return #\Tab))) sql)
-        (fluxion.rdb:sql-execute sql)))
+        (fluxion.rdb:sql-execute (cl-ppcre:regex-replace ":task_count" sql (write-to-string *tasks*)))))
     (setf (cell-value *board*) (snapshot))
     (when build-client
       (uiop:symbol-call :fluxion.client :build-client :output-path #p"/tmp/static/fluxion.js"))

@@ -6,8 +6,10 @@ const {DatabaseSync} = require('node:sqlite');
 const {join} = require('node:path');
 
 const htmx = process.argv[2] === 'htmx';
+const tasks = Number(process.env.FX_TASKS || 12);
+if (![12, 100, 1000].includes(tasks)) throw Error('Unsupported board size');
 const db = new DatabaseSync('/tmp/tasks.db');
-db.exec(readFileSync(join(__dirname, 'board.sql'), 'utf8'));
+db.exec(readFileSync(join(__dirname, 'board.sql'), 'utf8').replace(':task_count', tasks));
 const toggle = db.prepare('UPDATE tasks SET edits = edits + 1 WHERE id = ?');
 const snapshot = db.prepare('SELECT edits FROM tasks ORDER BY id');
 const sessions = new Map();
@@ -25,7 +27,7 @@ function board() {
 
 function page(token) {
   const headers = `{"X-CSRF-Token":"${token}"}`;
-  const buttons = Array.from({length: 12}, (_, i) => {
+  const buttons = Array.from({length: tasks}, (_, i) => {
     const url = `/toggle?id=${i + 1}`;
     const action = htmx ? `hx-post="${url}" hx-swap="none"` :
       `data-on:click="@post('${url}',{headers:{'X-CSRF-Token':'${token}'}})"`;
@@ -67,7 +69,7 @@ const server = createServer((req, res) => {
   }
   const id = Number(url.searchParams.get('id'));
   if (req.method === 'POST' && url.pathname === '/toggle' && token &&
-      req.headers['x-csrf-token'] === token && Number.isInteger(id) && id >= 1 && id <= 12) {
+      req.headers['x-csrf-token'] === token && Number.isInteger(id) && id >= 1 && id <= tasks) {
     toggle.run(id);
     const update = event();
     for (const stream of streams) stream.write(update);

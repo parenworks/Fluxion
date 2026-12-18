@@ -173,6 +173,64 @@ edits, rejoin, missed-update recovery and SQLite checks must still pass,
 and closing the control pipe must stop the server with exit code zero.
 This does not test process signals, user login or a disk-cold deployment.
 
+## Scaling sweep
+
+`tools/benchmark-scale` compares the **uncompressed production executable**
+from the image exercise with the original three alternatives. Use the
+combined image and baseline prerequisites above. The executable has its
+own source-free sandbox but no extra health/GC probes in this comparison.
+Nothing changes about how each implementation sends edits: the Node
+fixtures send the entire board, Fluxion targets the summary and one fixed
+label, and LiveView uses its own diffs. This tests these applications,
+not the minimum possible traffic of each library.
+
+```bash
+tools/benchmark-scale > /tmp/scale.jsonl
+node tools/compare/report.cjs /tmp/scale.jsonl
+```
+
+Default `TASKS="12 100 1000"`, `VIEWERS="2 6 12 24"`, `ROUNDS=2`,
+`WARMUP=6`, `SAMPLES=48`. Each pair runs in reverse order; rotate the
+first stack between cells. Each viewer edits at least twice per measured
+window. The task strides 5, 37 and 373 are coprime to the board sizes.
+The driver verifies every label after every edit, including the rows
+outside the viewport. The rest of the baseline protocol applies, including
+concurrent writers, fresh rejoin and all SQLite counters. Fluxion also
+gets the same-page gap check. The first report column separates board
+sizes; report validation expects the complete sweep. To reproduce a
+subset pass the same `TASKS`, `VIEWERS` and `ROUNDS` to both commands.
+
+## Keyed collection exercise
+
+```bash
+tools/benchmark-collections > /tmp/collections.jsonl
+node tools/compare/report-collections.cjs /tmp/collections.jsonl
+```
+
+This is a **Fluxion-only** Woo fixture. No SQLite, no production image
+or competitor ranking. Session-owned keyed views subscribe to one shared
+public computed projection. Run with the same Node/Chromium and Lisp
+setup as the basic board. `TASKS` defaults to `12 100 1000`, `VIEWERS`
+to `2 6 24`, `CYCLES` to 10. Supply overrides to both commands.
+
+Each cycle appends a new identity, moves it to the front, edits task 2,
+removes the new row, filters to even IDs, sorts descending, restores the
+odd IDs, then restores natural order. Discard one warm-up cycle. A browser
+clock stamps the CSRF-protected fetch and an SSE listener registered
+after the runtime stamps receipt after reconciliation. The harness checks
+the revision, entire DOM order and text, and a distinct focused draft and
+backwards selection in each context. Sizes are UTF-8 bytes of the
+`fluxion-batch` **data** in each browser, not SSE framing or loopback
+traffic. The report uses medians, not tail estimates from ten samples.
+
+After timing, leave one page open with its stream closed. All remaining
+contexts issue overlapping requests to increment the same row. Check
+that every increment survives, then filter and sort while disconnected.
+The absent page must recover via a gap snapshot, retain its draft and
+accept the next edit. Stop the app and verify the source has no remaining
+session subscriptions. These are serialised writes under contention,
+not concurrent conflict resolution.
+
 ## Protocol
 
 1. Run two and six viewers separately. Rotate stack order once per round

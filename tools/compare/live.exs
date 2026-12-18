@@ -14,12 +14,15 @@ Application.put_env(:compare, Board.Endpoint,
 defmodule Board.Store do
   use GenServer
   alias Exqlite.Sqlite3, as: DB
+  @tasks String.to_integer(System.get_env("FX_TASKS", "12"))
+  true = @tasks in [12, 100, 1000]
+  def tasks, do: @tasks
 
   def start_link(_), do: GenServer.start_link(__MODULE__, nil, name: __MODULE__)
 
   def init(_) do
     {:ok, db} = DB.open("/tmp/tasks.db")
-    :ok = DB.execute(db, File.read!("board.sql"))
+    :ok = DB.execute(db, String.replace(File.read!("board.sql"), ":task_count", to_string(@tasks)))
     {:ok, update} = DB.prepare(db, "UPDATE tasks SET edits = edits + 1 WHERE id = ?")
     {:ok, select} = DB.prepare(db, "SELECT edits FROM tasks ORDER BY id")
     {:ok, %{db: db, update: update, select: select}}
@@ -33,7 +36,7 @@ defmodule Board.Store do
 
   def handle_call(:read, _, state), do: {:reply, snapshot(state), state}
 
-  def handle_call({:toggle, id}, _, state) when id in 1..12 do
+  def handle_call({:toggle, id}, _, state) when id in 1..@tasks do
     :ok = DB.bind(state.update, [id])
     :done = DB.step(state.db, state.update)
     Phoenix.PubSub.broadcast(Board.PubSub, "tasks", {:board, snapshot(state)})
@@ -58,7 +61,7 @@ defmodule Board.Live do
 
   def render(assigns) do
     ~H"""
-    <button :for={id <- 1..12} phx-click="toggle" phx-value-id={id}>Toggle {id}</button>
+    <button :for={id <- 1..Board.Store.tasks()} phx-click="toggle" phx-value-id={id}>Toggle {id}</button>
     <section id="board">
       <output>Revision {Enum.sum(@edits)}: {Enum.count(@edits, &(rem(&1, 2) == 0))} open</output>
       <ol><li :for={{n, id} <- Enum.with_index(@edits, 1)}>Task {id}: {if rem(n, 2) == 1, do: "done", else: "open"}</li></ol>

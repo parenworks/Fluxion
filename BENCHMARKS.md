@@ -368,6 +368,160 @@ checks sensitivity to edit count; one run is neither a repeatable timing
 comparison nor a long-duration soak. Do not set a 120 MiB service limit
 from the shorter result.
 
+## P3.2f: expanded benchmarks
+
+### Production board sweep
+
+The [matched sweep](tools/compare/README.md#scaling-sweep) ran the
+uncompressed Fluxion executable against the original htmx, Datastar and
+LiveView fixtures. Same host and toolchain as P3.2e. Each size/viewer
+combination ran twice per application in opposite orders: six warm-ups
+and 48 timed edits per trial. All [96 trials](tools/compare/scale.jsonl)
+passed, with 4,608 measured edits and 50,688 verified viewer observations.
+Every context authored at least two timed edits. The independent model
+checked every label and summary on every edit and every SQLite counter
+after contention and rejoin.
+
+Each cell below is **last-viewer DOM p95 in ms / mean loopback bytes per
+edit**. The percentile uses 96 edits, taking the slowest viewer on each.
+It is not a paint timestamp. Bytes include all viewers and both directions.
+
+| Tasks | Viewers | Fluxion | htmx | Datastar | LiveView |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 12 | 2 | 1.7 / 1,550 | 2.3 / 1,894 | 2.2 / 1,908 | 1.6 / 657 |
+| 12 | 6 | 1.8 / 2,499 | 3.1 / 3,770 | 2.4 / 3,897 | 1.9 / 1,374 |
+| 12 | 12 | 3.2 / 3,878 | 4.5 / 6,567 | 3.8 / 6,884 | 4.4 / 2,462 |
+| 12 | 24 | 4.8 / 6,635 | 7.4 / 12,113 | 5.3 / 12,768 | 6.7 / 4,734 |
+| 100 | 2 | 1.9 / 1,566 | 3.0 / 5,770 | 2.4 / 5,787 | 2.7 / 663 |
+| 100 | 6 | 1.8 / 2,513 | 3.6 / 15,409 | 2.7 / 15,538 | 3.2 / 1,390 |
+| 100 | 12 | 2.6 / 3,905 | 6.0 / 29,821 | 5.5 / 30,138 | 6.9 / 2,505 |
+| 100 | 24 | 6.0 / 6,689 | 17.3 / 58,620 | 7.5 / 59,268 | 12.4 / 5,018 |
+| 1,000 | 2 | 2.1 / 1,555 | 11.4 / 47,229 | 5.3 / 47,258 | 13.3 / 673 |
+| 1,000 | 6 | 2.2 / 2,532 | 14.7 / 139,641 | 6.1 / 139,796 | 19.9 / 1,502 |
+| 1,000 | 12 | 3.3 / 3,955 | 30.1 / 278,258 | 9.8 / 278,584 | 32.9 / 2,849 |
+| 1,000 | 24 | 9.1 / 6,784 | 78.1 / 555,493 | 27.8 / 556,160 | 87.9 / 5,428 |
+
+At 24 viewers, going from 12 to 1,000 rows increased Fluxion traffic by
+2.2%, but last-viewer p95 nearly doubled. LiveView used the fewest bytes
+in all 12 cells. The Node fixtures used the least server RSS: at the
+largest size htmx measured 73.3 MiB and Datastar 73.7 MiB, against 164.8
+MiB for Fluxion and 224.2 MiB for LiveView. Server CPU/edit in that cell
+was 1.25, 1.15, 0.83 and 26.04 ms respectively (coarse process ticks).
+
+These numbers compare **specific update strategies**. Fluxion shares two
+public targeted patches across sessions, LiveView renders a comprehension
+per viewer, and both Node fixtures broadcast full HTML. Neither full-board
+transmission nor these latency results are inherent to those libraries.
+The compact path is for fixed labels, not the dynamic keyed workload.
+The browser, driver and server compete on one machine. Two trials per
+configuration, paced edits and a temporary SQLite filesystem do not
+establish a ranking, WAN latency or deployment capacity. Regenerate the
+extended table with `node tools/compare/report.cjs tools/compare/scale.jsonl`.
+
+### Dynamic collections (Fluxion only)
+
+The [keyed exercise](tools/compare/README.md#keyed-collection-exercise)
+instead uses a computed in-memory projection and one keyed view per
+session. It is **not** a second comparative board. At 12, 100 and 1,000
+rows with 2, 6 and 24 viewers, discard one cycle then run ten eight-step
+cycles per trial. The [nine trials](tools/compare/collections.jsonl)
+checked 720 timed operations and 7,680 viewer states. Every step verified
+row order, text, revision, input identity, focus, backwards selection and
+a distinct unsent draft in each browser.
+
+At 1,000 initial rows, median last-viewer time in ms from browser fetch
+to the listener after reconciliation, **not** frame time. Sizes here
+are median UTF-8 JSON bytes per viewer at 24 viewers, excluding SSE
+framing, HTTP and TCP. Do not compare these sizes with loopback totals.
+
+| Action | Row fragments | JSON B | 2 viewers | 6 viewers | 24 viewers |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Append | 1 | 86 | 2.30 | 3.45 | 12.35 |
+| Move last to first | 0 | 35 | 2.10 | 4.05 | 12.15 |
+| Edit one label | 1 | 118 | 1.40 | 1.85 | 5.40 |
+| Delete first | 0 | 36 | 2.25 | 3.65 | 13.25 |
+| Keep even IDs | 0 | 2,974 | 2.90 | 4.85 | 17.10 |
+| Sort remaining IDs descending | 0 | 2,974 | 2.35 | 3.20 | 9.70 |
+| Restore odd IDs | 500 | 29,308 | 30.15 | 24.05 | 51.70 |
+| Restore natural order | 0 | 5,919 | 3.70 | 4.90 | 23.10 |
+
+A short message does not imply a cheap browser operation. Reordering
+still scans the collection. Clearing the filter recreates the removed
+rows; at 24 viewers its median rose from 4.90 ms for 12 initial rows to
+8.50 ms for 100 and 51.70 ms for 1,000. For large views consider paging
+the source before rendering. Ten observations per action do not support
+tail estimates or a reliable ordering of nearby timings.
+
+Outside timing, one stream closed while every other viewer incremented
+the same row. In the largest cohort the disconnected page missed 23
+writes, filtering and sorting. Its gap snapshot restored the current
+view without losing the draft and the next live edit succeeded. Each
+trial also verified that stopping released the projection subscriptions.
+Run `node tools/compare/report-collections.cjs` for all nine cohorts.
+
+### Paced action load (Fluxion only)
+
+This [transport probe](tools/scale-http.jsonl) uses the in-memory
+session meter, **not** the SQLite board or Chromium. Default Woo request
+loop, two stream formatters, 256 connected sessions, four Node driver
+threads. Each rate has one four-second window on the same warmed server.
+Each slot targets one session in rotation. Skip a busy session instead
+of queuing another request. Count a slot as late if the driver misses
+the next turn for that session or the end of the window. Never count a
+skipped slot as a success or an HTTP rejection. Check the response and
+counter of every sent action, then verify a broadcast on every stream
+between windows.
+
+```bash
+SERVERS=woo SCOPES=session LEVELS=256 FX_MAX_STREAMS=256 WINDOW=4 WAVES=3 \
+  FX_RATES=1000,5000,10000,20000,30000,40000,60000 SOAK=120 \
+  FX_SLOW_READER=1 tools/benchmark-http
+```
+
+`FX_RATES` is optional, runs at the largest level and requires that
+level to divide evenly across `DRIVERS` (default four). Both p95 columns
+are in ms for completed requests only. Scheduled latency includes driver
+delay. Busy and late are counts for the entire window, not per second.
+
+| Scheduled/s | Completed/s | Busy | Late | Sent p95 | Scheduled p95 |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 1,000 | 0 | 0 | 0.441 | 1.401 |
+| 5,000 | 4,998 | 0 | 2 | 0.559 | 1.581 |
+| 10,000 | 9,996 | 0 | 10 | 1.439 | 2.359 |
+| 20,000 | 19,843 | 519 | 13 | 6.083 | 6.779 |
+| 30,000 | 29,139 | 3,339 | 5 | 7.274 | 7.963 |
+| 40,000 | 30,863 | 36,464 | 13 | 8.278 | 9.044 |
+| 60,000 | 29,853 | 120,485 | 14 | 9.388 | 10.199 |
+
+The 256-client workload levelled off near 30,000 completed actions/s.
+At 60,000 scheduled/s the driver skipped over half its slots, almost all
+because a previous request was still outstanding. Server CPU reached
+about one core. This is a limit of this client/server configuration, not
+a service capacity estimate. The client, scheduling jitter and one
+in-flight request per session all affect it.
+
+### Sustained traffic and slow readers
+
+In the same run, eight active sessions made **3,885,023** checked actions
+over 120.04 seconds while all 256 streams received **313,088** checked
+patch/cursor pairs. This phase has fewer active HTTP clients than the
+rate sweep and uses closed-loop requests. The twelve ten-second windows
+had recipient p95s of 3.031 to 4.477 ms. Full-GC heap rose by 6,912
+bytes across the cohort from the start to end of this phase, with nine
+threads and 534 file descriptors at both samples. This is a short check
+for accumulating state, not evidence of leak freedom.
+
+The 257th stream received the expected 503 while existing clients could
+still act. An intentionally paused reader recovered from queue overflow
+with a snapshot. On a second stall it surrendered its slot after 15.6 s.
+Both peer broadcasts reached all 255 other clients. The test uses two
+artificial 8 MiB fragments; do not size buffers from the quiet samples
+alone. RSS sampled after disconnect and before reap was **402.6 MiB**
+versus **144.1 MiB** after reap and full GC. These are samples, not a
+peak or attribution of every page to an individual connection. After
+108.85 ms of drain and the subsequent reap, sessions, streams and writers
+were zero, with nine threads and 22 descriptors as before stream startup.
+
 ## Transport scalability
 
 The original [P1.4 measurements](tools/http-baseline.jsonl) below predate

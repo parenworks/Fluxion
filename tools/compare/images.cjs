@@ -23,6 +23,7 @@ function launch(name) {
   // driver sees the host PID; the board runs as PID 1 on the same loopback.
   const args = ['--die-with-parent', '--unshare-pid', '--as-pid-1', '--info-fd', '3',
     '--clearenv', '--setenv', 'HOME', '/tmp', '--setenv', 'FX_BOARD_MODE', 'compact',
+    '--setenv', 'FX_TASKS', process.env.FX_TASKS || '12',
     '--ro-bind', '/usr/lib', '/usr/lib', '--symlink', 'usr/lib', '/lib',
     '--symlink', 'usr/lib', '/lib64', '--ro-bind-try', '/etc/ld.so.cache', '/etc/ld.so.cache',
     '--dev', '/dev', '--proc', '/proc', '--bind', '/tmp/data', '/tmp',

@@ -1,0 +1,13 @@
+# Sourced in the private tmpfs of benchmark-images and benchmark-scale.
+mkdir /tmp/images /tmp/cache
+export FX_SBCL="${SBCL:-$(command -v sbcl)}"
+init=(--eval '(require :asdf)' --eval '(push (truename "./") asdf:*central-registry*)')
+# Keep Parenscript out of the saved server images.
+"$@" "${init[@]}" \
+  --eval '(mapc (function asdf:load-system) (quote (:fluxion :fluxion/client :fluxion/db-sqlite)))' \
+  --eval '(fluxion.client:build-client :output-path #p"/tmp/images/fluxion.js")' >&2
+for kind in "${artifacts[@]}"; do
+  FX_IMAGE="$kind" "$@" "${init[@]}" \
+    --eval '(mapc (function asdf:load-system) (quote (:fluxion/woo :fluxion/db-sqlite)))' \
+    --load tools/compare/board.lisp --load tools/compare/save-board.lisp >&2
+done

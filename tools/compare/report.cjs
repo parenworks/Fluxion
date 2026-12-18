@@ -7,6 +7,7 @@ const file = process.argv[2] || path.join(__dirname, 'baseline.jsonl');
 const trials = fs.readFileSync(file, 'utf8').trim().split('\n').map(line => JSON.parse(line));
 const stacks = [...new Set(trials.map(t => t.stack))];
 const levels = [...new Set(trials.map(t => t.viewers))];
+const sizes = [...new Set(trials.map(t => t.tasks ?? 12))];
 const rounds = Math.max(...trials.map(t => t.round));
 const percentile = (values, pct) => {
   const sorted = [...values].sort((a, b) => a - b);
@@ -17,6 +18,9 @@ const mean = values => values.reduce((a, b) => a + b) / values.length;
 
 for (const trial of trials) {
   assert.deepEqual(trial.errors, []);
+  const tasks = trial.tasks ?? 12;
+  assert([12, 100, 1000].includes(tasks));
+  assert(trial.bytes > 0 && trial.elapsedMs > 0 && trial.rssKiB > 0 && trial.rejoinMs > 0);
   for (const key of ['samples', 'warmup', 'browser', 'node', 'playwright', 'kernel', 'cpu']) {
     assert.equal(trial[key], trials[0][key], `Unmatched ${key}`);
   }
@@ -25,7 +29,8 @@ for (const trial of trials) {
     const step = index + trial.warmup;
     assert.equal(row.revision, step + 1);
     assert.equal(row.actor, step % trial.viewers);
-    assert.equal(row.task, (5 * step + 3) % 12 + 1);
+    const stride = tasks === 12 ? 5 : tasks === 100 ? 37 : 373;
+    assert.equal(row.task, (stride * step + 3) % tasks + 1);
     assert.equal(row.dom.length, trial.viewers);
     assert.equal(row.frame.length, trial.viewers);
     assert(row.dom.every((n, i) => Number.isFinite(n) && n >= 0 &&
@@ -33,17 +38,37 @@ for (const trial of trials) {
   });
 }
 
+if (stacks.includes('fluxion-production')) {
+  const order = ['fluxion-production', 'htmx', 'datastar', 'liveview'];
+  // Refuse truncated or misordered sweeps, including complete missing cells.
+  const configured = (key, defaults) => (process.env[key] || defaults).trim().split(/\s+/).map(Number);
+  assert.deepEqual(sizes, configured('TASKS', '12 100 1000'));
+  assert.deepEqual(levels, configured('VIEWERS', '2 6 12 24'));
+  assert.equal(rounds, Number(process.env.ROUNDS || 2));
+  assert.equal(trials.length, sizes.length * levels.length * rounds * order.length);
+  for (const [index, t] of trials.entries()) {
+    const cell = Math.floor(index / (4 * rounds));
+    const pass = Math.floor(index / 4) % rounds;
+    const i = index % 4;
+    assert.equal(t.tasks, sizes[Math.floor(cell / levels.length)]);
+    assert.equal(t.viewers, levels[cell % levels.length]);
+    assert.equal(t.round, pass + 1);
+    assert.equal(t.stack, order[(cell + Math.floor(pass / 2) + (pass % 2 ? 3 - i : i)) % 4]);
+    assert(!t.profile);
+  }
+}
+
 const table = (...cells) => console.log(`| ${cells.join(' | ')} |`);
-table('Viewers', 'Stack', 'Author DOM ms', 'Last DOM ms', 'Last frame ms', 'Bytes/edit',
+table('Tasks', 'Viewers', 'Stack', 'Author DOM ms', 'Last DOM ms', 'Last frame ms', 'Bytes/edit',
   'CPU ms/edit', 'RSS MiB', 'Threads', 'Rejoin ms');
-table(...Array(10).fill('---'));
-for (const n of levels) {
+table(...Array(11).fill('---'));
+for (const size of sizes) for (const n of levels) {
   for (const stack of stacks) {
-    const group = trials.filter(t => t.viewers === n && t.stack === stack);
+    const group = trials.filter(t => (t.tasks ?? 12) === size && t.viewers === n && t.stack === stack);
     assert.deepEqual(group.map(t => t.round).sort((a, b) => a - b),
       Array.from({length: rounds}, (_, i) => i + 1), `Missing or duplicate ${stack}/${n} trial`);
     const rows = group.flatMap(t => t.rows);
-    table(n, stack, summary(rows.map(r => r.dom[0])), summary(rows.map(r => Math.max(...r.dom))),
+    table(size, n, stack, summary(rows.map(r => r.dom[0])), summary(rows.map(r => Math.max(...r.dom))),
       summary(rows.map(r => Math.max(...r.frame))), Math.round(mean(group.map(t => t.bytes / t.samples))),
       mean(group.map(t => t.cpuMs / t.samples)).toFixed(2), mean(group.map(t => t.rssKiB / 1024)).toFixed(1),
       mean(group.map(t => t.threads)).toFixed(1), Math.round(mean(group.map(t => t.rejoinMs))));

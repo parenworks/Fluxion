@@ -10,7 +10,10 @@ const {chromium} = require('playwright-core');
 const images = require('./images.cjs');
 
 const [stack, count, round, ...lisp] = process.argv.slice(2);
-const image = process.env.FX_IMAGE;
+const production = stack === 'fluxion-production';
+const image = production ? 'executable' : process.env.FX_IMAGE;
+const tasks = Number(process.env.FX_TASKS || 12);
+assert([12, 100, 1000].includes(tasks));
 const viewers = Number(count), warmup = Number(process.env.WARMUP || 15);
 const samples = Number(process.env.SAMPLES || 100);
 assert([viewers, warmup, samples].every(n => Number.isInteger(n) && n > 0) && viewers >= 2);
@@ -18,10 +21,13 @@ const ticks = Number(execFileSync('getconf', ['CLK_TCK']));
 const playwright = require('playwright-core/package.json').version;
 const read = path => fs.readFileSync(path, 'utf8');
 const base = 'http://127.0.0.1:24002/';
-const log = fields => console.log(JSON.stringify({stack: image || stack, viewers, round: Number(round), ...fields}));
+const log = fields => console.log(JSON.stringify({stack: production ? stack : image || stack,
+  tasks, viewers, round: Number(round), ...fields}));
 const ms = n => Number(n.toFixed(3));
 const errors = [];
-const edits = Array(12).fill(0);
+const edits = Array(tasks).fill(0);
+// Coprime steps visit every row and spread short samples across the list.
+const stride = {12: 5, 100: 37, 1000: 373}[tasks];
 
 function start() {
   if (image && image !== 'development' && image !== 'prebuilt') return images.launch(image);
@@ -111,7 +117,7 @@ async function open(browser) {
 }
 
 async function edit(pages, step) {
-  const actor = step % pages.length, task = (5 * step + 3) % edits.length;
+  const actor = step % pages.length, task = (stride * step + 3) % edits.length;
   edits[task]++;
   const revision = step + 1;
   // Arm every observer before dispatch so the fastest update cannot be missed.
@@ -121,7 +127,8 @@ async function edit(pages, step) {
   const author = await pages[actor].evaluate(([rev, id]) => window.observe(rev, id), [revision, task]);
   const others = await Promise.all(pages.filter((_, i) => i !== actor).map(p => p.evaluate(() => window.pending)));
   const all = [author, ...others];
-  for (const result of all) assert.deepEqual(result.state, expected());
+  const wanted = expected();
+  for (const result of all) assert.deepEqual(result.state, wanted);
   assert.deepEqual(errors, []);
   const times = key => all.map(result => ms(result[key] - author.start));
   const dom = times('dom'), frame = times('frame');
@@ -163,7 +170,7 @@ async function checkTargets(pages, step) {
   assert.deepEqual(await viewer.evaluate(() => window.patches),
     [[`#task-${task}`, 'inner'], ['#summary', 'inner']]);
   assert.deepEqual(await viewer.evaluate(() => window.batches),
-    stack === 'fluxion-compact' ? [await viewer.evaluate(() => window.FLUXIONSSECURSOR)] : []);
+    production || stack === 'fluxion-compact' ? [await viewer.evaluate(() => window.FLUXIONSSECURSOR)] : []);
 }
 
 async function correctness(browser, pages) {
@@ -181,7 +188,7 @@ async function correctness(browser, pages) {
   pages.push(await open(browser));
   const rejoinMs = ms(performance.now() - start);
   await edit(pages, warmup + samples + 4);
-  if (stack === 'fluxion-targeted' || stack === 'fluxion-compact')
+  if (production || stack === 'fluxion-targeted' || stack === 'fluxion-compact')
     await checkTargets(pages, warmup + samples + 5);
   const db = new DatabaseSync(images.database(image), {readOnly: true});
   assert.deepEqual(db.prepare('SELECT edits FROM tasks ORDER BY id').all().map(row => row.edits), edits);
@@ -200,11 +207,11 @@ async function run() {
     const lines = createInterface({input: server.stdout})[Symbol.asyncIterator]();
     const [, reported, runtime] = await images.message(lines, 'READY');
     const pid = image ? await images.serverPid(server, reported) : reported;
-    const profile = image ? await images.ready(image, pid, started, base) : undefined;
+    const profile = image && !production ? await images.ready(image, pid, started, base) : undefined;
     browser = await chromium.launch({executablePath: process.env.CHROMIUM || '/usr/bin/chromium',
       env: {...process.env, HOME: '/tmp'}});
     const pages = await Promise.all(Array.from({length: viewers}, () => open(browser)));
-    if (image) profile.firstPageMs = await images.verifyPages(pages);
+    if (profile) profile.firstPageMs = await images.verifyPages(pages);
     for (let i = 0; i < warmup; i++) await edit(pages, i);
     const rows = [], before = resources(pid);
     for (let i = 0; i < samples; i++) {
@@ -214,11 +221,11 @@ async function run() {
       rows.push(await edit(pages, warmup + i));
     }
     const after = resources(pid);
-    if (image) await images.collect(server, lines, pid, profile, viewers);
+    if (profile) await images.collect(server, lines, pid, profile, viewers);
     const rejoinMs = await correctness(browser, pages);
+    assert.deepEqual(errors, []);
     const version = browser.version();
     if (image) {
-      assert.deepEqual(errors, []);
       await browser.close();
       browser = null;
       server.stdin.end();

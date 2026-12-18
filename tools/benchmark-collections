@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Fluxion-only DOM workloads. One fresh application and browser per cohort.
+set -euo pipefail
+if (( $# == 0 )); then set -- sbcl --noinform --non-interactive; fi
+for tasks in ${TASKS:-12 100 1000}; do
+  for viewers in ${VIEWERS:-2 6 24}; do
+    echo "Keyed collection: $tasks tasks, $viewers viewers" >&2
+    FX_TASKS="$tasks" FX_VIEWERS="$viewers" \
+      bwrap --die-with-parent --unshare-net --ro-bind / / --dev /dev --proc /proc \
+      --tmpfs /tmp --setenv XDG_CACHE_HOME /tmp/cache \
+      "$@" --eval '(require :asdf)' --eval '(push (truename "./") asdf:*central-registry*)' \
+        --eval '(mapc (function asdf:load-system) (quote (:fluxion :fluxion/client)))' \
+        --load tools/compare/collections.lisp
+  done
+done | sed -n 's/^COLLECTION //p'

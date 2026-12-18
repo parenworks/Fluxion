@@ -16,6 +16,9 @@ const seconds = Number(process.env.WINDOW || 5);
 const soak = Number(process.env.SOAK || 0);
 const waves = Number(process.env.WAVES || 3);
 const drivers = Number(process.env.DRIVERS || 4);
+const rates = process.env.FX_RATES ? process.env.FX_RATES.split(',').map(Number) : [];
+assert(rates.every(n => Number.isSafeInteger(n) && n > 0));
+if (rates.length) assert(Math.max(...levels) % drivers === 0, 'Use equal-sized rate driver shards');
 assert(Number.isInteger(drivers) && drivers > 0);
 assert(levels.every(n => Number.isInteger(n) && n > 0));
 assert(Number.isInteger(seconds) && seconds > 0 && Number.isInteger(soak) && soak >= 0);
@@ -112,28 +115,58 @@ function event(block, expected) {
   return JSON.parse(data.slice(6));
 }
 
-async function httpLoop(user, action, until, hist) {
-  while (now() < until) {
-    const start = now();
-    const {body} = await request(user, action ? '/action/meter/advance' : '/meter');
-    let html = body;
-    if (action) {
-      assert(body.indexOf('\n\n') === body.length - 2, 'expected one action event');
-      const patch = event(body, 'patch');
-      assert.equal(patch.selector, '#meter');
-      html = patch.fragment;
-      user.count++;
-    }
-    assert.equal(html, `<div id="meter">${user.id}:${user.count}:${32 * (user.count + 1)}</div>`);
-    record(hist, start);
+async function checkedRequest(user, action, hist) {
+  const start = now();
+  const {body} = await request(user, action ? '/action/meter/advance' : '/meter');
+  let html = body;
+  if (action) {
+    assert(body.indexOf('\n\n') === body.length - 2, 'expected one action event');
+    const patch = event(body, 'patch');
+    assert.equal(patch.selector, '#meter');
+    html = patch.fragment;
+    user.count++;
   }
+  assert.equal(html, `<div id="meter">${user.id}:${user.count}:${32 * (user.count + 1)}</div>`);
+  record(hist, start);
+}
+
+async function httpLoop(user, action, until, hist) {
+  while (now() < until) await checkedRequest(user, action, hist);
+}
+
+async function pacedActions(rate, start) {
+  const latency = createHistogram(), scheduled = createHistogram();
+  const interval = 1000 * drivers / rate;
+  let busy = 0, late = 0;
+  // Workers own interleaved session indices. Never issue an overlapping
+  // action for one session or accumulate a backlog of unsent requests.
+  for (let slot = workerData[0].index; slot < seconds * rate; slot += drivers) {
+    const due = start + 1000 * slot / rate;
+    while (now() < due) await sleep(due - now());
+    if (now() >= Math.min(start + seconds * 1000, due + workerData.length * interval)) {
+      late++;
+      continue;
+    }
+    const user = workerData[Math.floor(slot / drivers) % workerData.length];
+    if (user.pending) {
+      busy++;
+      continue;
+    }
+    user.pending = checkedRequest(user, true, latency).then(() => {
+      record(scheduled, due);
+      user.pending = null;
+    });
+  }
+  await Promise.all(workerData.map(u => u.pending));
+  return {latency, scheduled, busy, late};
 }
 
 // HTTP workers retain their own sockets and expected counts across windows.
 // Keep parsing streams on the main thread even during saturated action traffic.
 if (!isMainThread) {
   for (const user of workerData) user.agent = new http.Agent({keepAlive: true, maxSockets: 1});
-  parentPort.on('message', async ({action, until, active}) => {
+  parentPort.on('message', async ({action, until, active, rate, start}) => {
+    if (rate) return parentPort.postMessage(await pacedActions(rate, start));
     const hist = createHistogram();
     if (until) {
       await Promise.all(workerData.filter(u => u.index < active).map(u => httpLoop(u, action, until, hist)));
@@ -142,6 +175,31 @@ if (!isMainThread) {
     }
     parentPort.postMessage(hist);
   });
+}
+
+async function rateWindow(workers, rate, users) {
+  const a = await sample();
+  const start = now() + 50;
+  const parts = await Promise.all(workers.map(async worker => {
+    worker.postMessage({rate, start});
+    return (await once(worker, 'message'))[0];
+  }));
+  const elapsed = Math.max(seconds * 1000, now() - start);
+  const latency = createHistogram(), scheduled = createHistogram();
+  let busy = 0, late = 0;
+  for (const part of parts) {
+    latency.add(part.latency);
+    scheduled.add(part.scheduled);
+    busy += part.busy;
+    late += part.late;
+  }
+  assert.equal(latency.count, scheduled.count);
+  assert.equal(latency.count + busy + late, seconds * rate);
+  const b = await sample();
+  assert.equal(b.streams, users.length);
+  log('rate', {rate, offered: seconds * rate, busy, late, sent: summary(latency, elapsed),
+    fromSchedule: summary(scheduled, elapsed), ...costs(a, b)});
+  await publish(users, createHistogram());
 }
 
 async function drive(workers, action, until, active = Infinity) {
@@ -355,9 +413,12 @@ async function streams(users, workers, baseline) {
     log('reconnect', {wave, ...result, ...resources(await sample())});
   }
   if (users.length === Math.max(...levels)) {
+    for (const rate of rates) await rateWindow(workers, rate, users);
+    if (soak) log('soak-start', resources(await sample('collect')));
     for (let t = 0; t < soak; t += 10) {
       await traffic(users, Math.min(10, soak - t) * 1000, 'sustained', workers, t);
     }
+    if (soak) log('soak-end', resources(await sample('collect')));
   }
   // The refusal probe creates one extra session, so keep it out of timed waves.
   if (users.length === Number(process.env.FX_MAX_STREAMS)) await checkAdmission(users, workers);
@@ -403,7 +464,7 @@ async function run() {
     }
   }
   const ready = await sample('collect');
-  log('ready', {startupMs: round(now() - started), ...resources(ready), levels, seconds, waves, soak, drivers, capacity,
+  log('ready', {startupMs: round(now() - started), ...resources(ready), levels, seconds, waves, soak, drivers, rates, capacity,
     transport: process.env.FX_CADDY ? 'caddy-https' : 'direct',
     cpu: os.cpus()[0].model, linux: os.release(), node: process.version});
   for (const n of levels) {
