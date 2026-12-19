@@ -10,6 +10,60 @@
 
 (in-package #:fluxion.server)
 
+;; Encode on the formatter, not the event loop. Keep small batches in one
+;; chunk, and cap each subsequent write at 16K characters (64 KiB UTF-8).
+(defclass woo-output (trivial-gray-streams:fundamental-character-output-stream)
+  ((buffer :initform (make-string 512))
+   (used :initform 0)
+   (json-p :initform nil)
+   (chunks :initform nil)))
+
+(defun finish-woo-chunk (out)
+  (with-slots (buffer used chunks) out
+    (when (plusp used)
+      (push (babel:string-to-octets buffer :end used :encoding :utf-8) chunks)
+      (setf used 0))))
+
+(defmethod trivial-gray-streams:stream-write-char ((out woo-output) char)
+  (let ((buffer (slot-value out 'buffer)) (used (slot-value out 'used)))
+    (declare (type simple-string buffer) (type fixnum used))
+    (when (= used (length buffer))
+      (if (< used 16384)
+          (setf buffer (replace (make-string 16384) buffer)
+                (slot-value out 'buffer) buffer)
+          (progn (finish-woo-chunk out) (setf used 0))))
+    (setf (schar buffer used) char
+          (slot-value out 'used) (1+ used))
+    (when (and (char= char #\Newline) (slot-value out 'json-p))
+      (write-string "data: " out)))
+  char)
+
+(defun write-woo-json (data out)
+  ;; CL-JSON's guessing list encoder renders an alist into an intermediate
+  ;; string. Stream unambiguous string-key objects and nested arrays instead.
+  (cond
+    ((and (consp data) (alexandria:proper-list-p data)
+          (every (lambda (pair) (and (consp pair) (stringp (car pair)))) data)
+          (or (stringp (cdar data)) (integerp (cdar data))))
+     (cl-json:with-object (out)
+       (loop for (key . value) in data
+             do (cl-json:as-object-member (key out) (write-woo-json value out)))))
+    ((simple-vector-p data)
+     (cl-json:with-array (out)
+       (map nil (lambda (item) (cl-json:as-array-member (out) (write-woo-json item out))) data)))
+    (t (cl-json:encode-json data out))))
+
+(defmethod fluxion.protocol::write-json-lines ((out woo-output) data)
+  (setf (slot-value out 'json-p) t)
+  (unwind-protect (write-woo-json data out)
+    (setf (slot-value out 'json-p) nil)))
+
+(defun woo-batch (batch)
+  (let ((out (make-instance 'woo-output)))
+    (funcall batch out 0)
+    (finish-woo-chunk out)
+    (nreverse (slot-value out 'chunks))))
+
 (defstruct stream-pool
   (lock (bt:make-lock "fluxion-stream-pool"))
   (ready (bt:make-semaphore))
@@ -77,7 +131,7 @@
          (key (- (cffi:pointer-address watcher)))
          (timer-key (- (cffi:pointer-address timer)))
          (busy nil)
-         (chunk nil)
+         (chunks nil)
          (blocked-at nil))
     (labels
         ((dispose ()
@@ -91,7 +145,7 @@
                (woo.ev.event-loop:remove-callbacks timer-key)
                (cffi:foreign-free watcher)
                (cffi:foreign-free timer)
-               (setf watcher nil)
+               (setf watcher nil chunks nil)
                (when (woo.ev:socket-open-p socket)
                  (setf (woo.ev:socket-close-cb socket) previous))))
            (close-event-queue queue))
@@ -105,7 +159,7 @@
                  (let ((data (funcall prepare)))
                    (bt:with-lock-held ((eq-lock queue))
                      (when watcher
-                       (setf chunk data)
+                       (setf chunks data)
                        (lev:ev-async-send loop watcher)))))
              (error (e)
                (close-event-queue queue)
@@ -124,22 +178,27 @@
          (written ()
            (setf blocked-at nil)
            (bt:with-lock-held ((eq-lock queue))
-             (setf busy nil)
-             (when (and watcher (or (eq-events queue) (eq-closed-p queue)))
-               (schedule))))
+             ;; Woo clears its write callback after returning. Resume on a
+             ;; later loop turn; never overwrite a partial write's callback.
+             (when watcher
+               (if chunks
+                   (lev:ev-async-send loop watcher)
+                   (progn
+                     (setf busy nil)
+                     (when (or (eq-events queue) (eq-closed-p queue))
+                       (schedule)))))))
          (deliver ()
            (handler-case
                (let ((data (bt:with-lock-held ((eq-lock queue))
-                             (unless (eq-closed-p queue) (shiftf chunk nil)))))
+                             (unless (eq-closed-p queue) (pop chunks)))))
                  (cond
                    ((null data)
-                    (if blocked-at
+                    (if (or blocked-at chunks)
                         (abort-stream)
                         (progn (funcall writer nil :close t) (dispose))))
                    (t
                     (funcall writer data)
-                    ;; A partial write leaves bytes in Woo's buffer. Do not
-                    ;; drain more events until Woo reports completion.
+                    ;; No further chunk or event drain before write completion.
                     (when (and watcher (woo.ev:socket-open-p socket))
                       (if (woo.ev.socket::buffer-empty-p socket)
                           (written)
@@ -172,7 +231,7 @@
 
 (defmethod serve-stream ((backend (eql :woo)) app env queue writer batch initial-p period)
   (start-woo-stream app (getf env :clack.io) queue writer
-                    (lambda () (with-output-to-string (out) (funcall batch out 0)))
+                    (lambda () (woo-batch batch))
                     initial-p (float period 1d0)))
 
 (defmethod open-transport ((backend (eql :woo)) app handler address debug)

@@ -130,6 +130,11 @@ Example:
 
 **`clear-dirty (component)`** - Clear the dirty flag on COMPONENT.
 
+**`collection-page (items limit &key (offset 0) test)`** - Return at most LIMIT matching items in source order as a fresh list,
+and a second value indicating another match. OFFSET counts matches, not
+input rows. Stop at the first match beyond the page. Use in a computed
+cell over an ordered sequence; apply authorization before paging.
+
 **`component-selector (component)`** - Return the CSS selector string that targets COMPONENT's root element.
 
 **`make-keyed-collection (&key id selector source key render (tag ul))`** - Create a collection rooted at ID or SELECTOR (a simple #id). SOURCE is
@@ -1430,6 +1435,7 @@ This package re-exports symbols from other Fluxion packages for convenience. All
 
 - `add-child`
 - `clear-dirty`
+- `collection-page`
 - `collection-source`
 - `component`
 - `component-children`

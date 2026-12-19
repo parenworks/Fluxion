@@ -260,7 +260,7 @@ even after user interaction (setAttribute alone does not update the display)."
             (setf index (aref previous index))))
         stable))
 
-    (defun fluxion-reconcile-rows (root changes order)
+    (defun fluxion-reconcile-rows (root changes order &optional prepared)
       (let ((rows (new (-map)))
             (focused (@ document active-element)))
         (chain -array (from (@ root children))
@@ -272,11 +272,14 @@ even after user interaction (setAttribute alone does not update the display)."
                   (let* ((key (fluxion-row-key fresh))
                          (row (chain rows (get key))))
                     (if row
-                        (fluxion-morph-with-drafts row fresh)
                         (progn
-                          (setf row (chain fresh (clone-node t)))
-                          (chain rows (set key row))))
-                    (fluxion-bind-actions row)))))
+                          (fluxion-morph-with-drafts row fresh)
+                          (fluxion-bind-actions row))
+                        ;; Both callers give us detached template nodes.
+                        ;; Adopt them once rather than cloning each subtree.
+                        (progn
+                          (unless prepared (fluxion-bind-actions fresh))
+                          (chain rows (set key fresh))))))))
         (when order
           (let ((wanted (new (-set order))))
             (chain rows (for-each (lambda (row key)
@@ -325,12 +328,17 @@ even after user interaction (setAttribute alone does not update the display)."
             (when (<= (@ data to) version) (return-from fluxion-handle-keyed))
             (unless (= version (@ data from))
               (throw (new (-error "Keyed collection needs a fresh snapshot"))))
-            (let ((template (chain document (create-element "template"))))
+            (let ((template (chain document (create-element "template")))
+                  (bulk (> (@ data rows length) 1)))
               (setf (@ template inner-h-t-m-l) (chain (@ data rows) (join "")))
+              ;; Scan once across all incoming controls. Existing rows
+              ;; are morphed in place and still need their own bindings.
+              (when bulk (fluxion-bind-actions (@ template content)))
               (fluxion-reconcile-rows root (chain -array (from (@ template content children)))
                                       (if (@ data edit)
                                           (fluxion-edited-order root (@ data edit))
-                                          (@ data order))))
+                                          (@ data order))
+                                      bulk))
             (chain root (set-attribute "data-fluxion-keyed" (@ data to)))))))
 
     (defun fluxion-handle-batch (data)

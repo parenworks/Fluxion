@@ -54,7 +54,7 @@
    #:handle-action
    #:defaction
    #:defcomponent
-   #:keyed-collection #:make-keyed-collection #:collection-source
+   #:keyed-collection #:make-keyed-collection #:collection-source #:collection-page
    #:patch-component
    #:component-selector
    #:component-dirty-p
@@ -225,7 +225,7 @@
   (:import-from #:fluxion.components
    #:component #:component-id #:render #:handle-action #:defaction
    #:defcomponent #:patch-component #:mark-dirty #:clear-dirty
-   #:keyed-collection #:make-keyed-collection #:collection-source
+   #:keyed-collection #:make-keyed-collection #:collection-source #:collection-page
    #:component-selector
    #:component-mounted #:component-unmounted #:component-connected
    #:component-parent #:component-children #:component-session
@@ -273,7 +273,7 @@
    ;; Components
    #:component #:component-id #:component-selector
    #:render #:handle-action #:defaction #:defcomponent
-   #:keyed-collection #:make-keyed-collection #:collection-source
+   #:keyed-collection #:make-keyed-collection #:collection-source #:collection-page
    #:patch-component #:mark-dirty #:clear-dirty
    #:component-mounted #:component-unmounted #:component-connected
    ;; Composition

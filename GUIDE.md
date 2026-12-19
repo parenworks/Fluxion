@@ -369,6 +369,44 @@ the sequence. For large feeds, page or filter the source before rendering.
 See the [payload measurements](BENCHMARKS.md#p32b-keyed-collection-payloads)
 and [memory profile](BENCHMARKS.md#p32d-memory-and-allocation).
 
+### Bounded pages
+
+For an already ordered collection, filter **before** applying the offset.
+`collection-page` returns a fresh list and a second value indicating
+whether another match exists. It stops at that extra match. A computed
+cell uses the first value, so an off-page edit that leaves the page
+unchanged need not publish a patch.
+
+```lisp
+(let* ((items (fx:make-cell '((1 "one") (2 "two") (3 "three") (4 "four"))))
+       (offset (fx:make-cell 0))
+       (even-only (fx:make-cell nil))
+       (page (fx:make-computed
+              (lambda ()
+                (fx:collection-page (fx:cell-value items) 2
+                  :offset (fx:cell-value offset)
+                  :test (when (fx:cell-value even-only)
+                          (lambda (row) (evenp (first row)))))))))
+  (incf (fx:cell-value offset) 2)          ; next page
+  (fx:with-transaction                     ; reset on a new filter
+    (setf (fx:cell-value offset) 0
+          (fx:cell-value even-only) t))
+  (fx:cell-value page))                    ; ((2 "two") (4 "four"))
+```
+
+Pass `page` as the keyed collection's `:source`. Keep a viewer's paging
+state and input snapshot in the same session graph. A shared page is
+appropriate only when all viewers should navigate together. Set the
+limit on the server and validate offsets. A past-end offset yields NIL;
+reset or step back when a deletion empties the final page. Keep a draft
+editor outside the list if it must survive navigation away from its row.
+
+This bounds **output**, not input storage, sorting or scan cost. A sparse
+filter may inspect every row. For large database queries, restrict access
+and filter in the query, order by a stable key with a unique tie-breaker
+and fetch one extra row for lookahead. Prefer a key cursor over deep
+offsets when records can move between requests.
+
 ---
 
 ## Server Push Patterns

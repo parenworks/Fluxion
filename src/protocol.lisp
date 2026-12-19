@@ -65,9 +65,15 @@
 ;;; SSE formatting
 ;;; -------------------------------------------------------
 
-(defun encode-json-data (data)
-  "Encode DATA as a JSON string using cl-json."
-  (cl-json:encode-json-to-string data))
+(defgeneric write-json-lines (stream data)
+  (:documentation "Write JSON, prefixing each continuation line with data: ."))
+
+(defmethod write-json-lines (stream data)
+  (loop with json = (cl-json:encode-json-to-string data)
+        for start = 0 then (1+ end)
+        for end = (position #\Newline json :start start)
+        do (write-string json stream :start start :end end)
+        while end do (terpri stream) (write-string "data: " stream)))
 
 (defun format-sse-event (event)
   "Format an SSE-EVENT as a string suitable for text/event-stream output."
@@ -83,13 +89,9 @@
   (format stream "event: ~A~%" (event-type event))
   ;; Custom JSON encoders can emit multiple lines. Preserve the SSE prefix
   ;; on each line without copying the payload into a list of substrings.
-  (loop with json = (encode-json-data (event-data event))
-        for start = 0 then (1+ end)
-        for end = (position #\Newline json :start start)
-        do (write-string "data: " stream)
-           (write-string json stream :start start :end end)
-           (terpri stream)
-        while end)
+  (write-string "data: " stream)
+  (write-json-lines stream (event-data event))
+  (terpri stream)
   ;; SSE events are terminated by a blank line
   (terpri stream)
   (force-output stream))

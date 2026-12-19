@@ -3,10 +3,13 @@ const {chromium} = require('playwright-core');
 
 const tasks = Number(process.env.FX_TASKS), viewers = Number(process.env.FX_VIEWERS);
 const cycles = Number(process.env.CYCLES || 10);
+const pageSize = Number(process.env.PAGE_SIZE || 0);
+if (pageSize) assert(Number.isInteger(pageSize) && pageSize >= 4 && pageSize % 2 === 0 && pageSize <= tasks / 2);
 assert([12, 100, 1000].includes(tasks) && Number.isInteger(viewers) && viewers >= 2);
 assert(Number.isInteger(cycles) && cycles > 0);
 const errors = [], rows = [];
 let revision = 0, edits = 0, serial = tasks, filtered = false, sorted = false;
+let offset = 0, navigated = false;
 const ids = Array.from({length: tasks}, (_, i) => i + 1);
 
 function change(action) {
@@ -17,6 +20,8 @@ function change(action) {
     case 'delete': assert.equal(ids.shift(), serial); break;
     case 'filter': filtered = !filtered; break;
     case 'sort': sorted = !sorted; break;
+    case 'next': offset += pageSize; navigated = true; break;
+    case 'previous': offset -= pageSize; break;
     default: throw Error(action);
   }
   revision++;
@@ -73,12 +78,17 @@ async function open(browser, index) {
 async function verify(pages) {
   const visible = ids.filter(id => !filtered || id % 2 === 0);
   if (sorted) visible.sort((a, b) => b - a);
-  const order = visible.map(id => `${id}=${id}:${id === 2 ? edits : 0}`);
+  const page = pageSize ? visible.slice(offset, offset + pageSize) : visible;
+  const order = page.map(id => `${id}=${id}:${id === 2 ? edits : 0}`);
   await Promise.all(pages.map(async (page, i) => {
     const actual = await page.evaluate(() => window.inspectRows());
     assert.equal(actual.revision, revision);
     assert.deepEqual(actual.order, order);
-    assert.deepEqual(actual.draft, [true, true, `draft ${i}`, 1, 4, 'backward']);
+    if (!navigated) assert.deepEqual(actual.draft, [true, true, `draft ${i}`, 1, 4, 'backward']);
+    else if (!offset) {
+      assert.equal(actual.draft[0], false);
+      assert.equal(await page.locator('#list input').inputValue(), '');
+    } else assert.equal(await page.locator('#list input').count(), 0);
   }));
   assert.deepEqual(errors, []);
 }
@@ -104,7 +114,8 @@ async function operation(pages, action) {
   change(action);
   const label = action === 'filter' && !filtered ? 'unfilter' :
     action === 'sort' && !sorted ? 'unsort' : action;
-  const expected = {insert: 1, edit: 1, unfilter: tasks / 2};
+  const expected = {insert: 1, edit: 1, filter: pageSize / 2, unfilter: (pageSize || tasks) / 2,
+    next: pageSize, previous: pageSize};
   assert.equal(fragments, expected[label] || 0);
   await verify(pages);
   return {action: label, bytes: results.map(r => r.bytes), fragments,
@@ -116,8 +127,10 @@ async function run() {
   try {
     const pages = await Promise.all(Array.from({length: viewers}, (_, i) => open(browser, i)));
     await verify(pages);
+    const actions = pageSize ? ['filter', 'filter', 'edit'] :
+      ['insert', 'move', 'edit', 'delete', 'filter', 'sort', 'filter', 'sort'];
     for (let cycle = 0; cycle <= cycles; cycle++) {
-      for (const action of ['insert', 'move', 'edit', 'delete', 'filter', 'sort', 'filter', 'sort']) {
+      for (const action of actions) {
         const row = await operation(pages, action);
         if (cycle) rows.push(row);
       }
@@ -132,7 +145,7 @@ async function run() {
       Number(document.querySelector('#list').dataset.fluxionKeyed) === rev, revision)));
     await verify(connected);
     await operation(connected, 'filter');
-    await operation(connected, 'sort');
+    if (!pageSize) await operation(connected, 'sort');
     assert.equal(await stale.evaluate(() => window.inspectRows().revision), old);
     const sync = stale.waitForEvent('console', {
       predicate: m => m.text() === 'Fluxion SSE: synchronized gap'
@@ -141,8 +154,18 @@ async function run() {
     await sync;
     await verify(pages);
     await operation(pages, 'edit');
-    console.log('COLLECTION ' + JSON.stringify({tasks, viewers, cycles, browser: browser.version(),
-      writers: connected.length, recovered: revision - old - 1, errors, rows}));
+    const recovered = revision - old - 1;
+    if (pageSize) {
+      await operation(pages, 'filter');
+      // Navigation removes row 2. Its draft is not supposed to carry over
+      // to the record occupying the same slot or to a newly mounted row.
+      for (let i = 0; i < cycles; i++) {
+        rows.push(await operation(pages, 'next'));
+        rows.push(await operation(pages, 'previous'));
+      }
+    }
+    console.log('COLLECTION ' + JSON.stringify({tasks, viewers, cycles, pageSize, browser: browser.version(),
+      writers: connected.length, recovered, errors, rows}));
   } finally {
     await browser.close();
   }

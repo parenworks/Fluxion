@@ -134,6 +134,8 @@ and transient memory under backpressure merit further investigation.
 [[file:tools/test-distribution][offline installation and recovery exercise]]. Check the Strata companion
 change and the [[file:ARCHITECTURE.org][compatibility gates]] before any public release.
 
-** TODO P3.2g Targeted performance follow-up
-Measure large SSE writes, bound collection projections and compare
-filter restoration. Repeat endurance, slow-reader and recovery checks.
+** DONE P3.2g Targeted performance follow-up
+[[file:BENCHMARKS.md][Fragment, paging and ten-minute endurance measurements]]. Woo writes
+bounded UTF-8 chunks; batches and application fragments still need sizing.
+[[file:GUIDE.md][Collection pages]] bound visible rows. Defer scroll virtualisation until
+an application requires continuous navigation and an explicit draft policy.

@@ -4,6 +4,47 @@
 (defun keyed-field (event name)
   (cdr (assoc name (fluxion.protocol:event-data event) :test #'string=)))
 
+(test collection-page-bounds-and-lookahead
+  (let ((visited 0))
+    (multiple-value-bind (page more)
+        (fx:collection-page #(1 2 3 4 5 6 7 8 9 10) 2 :offset 1
+                            :test (lambda (n) (incf visited) (evenp n)))
+      (is (equal '(4 6) page))
+      (is (eq t more))
+      (is (= 8 visited))))
+  (is (equal '((3 4) nil) (multiple-value-list (fx:collection-page '(1 2 3 4) 2 :offset 2))))
+  (is (null (fx:collection-page '(1 2 3) 2 :offset 5)))
+  (signals type-error (fx:collection-page nil 0))
+  (signals type-error (fx:collection-page nil 5 :offset -1)))
+
+(test collection-page-reactive-navigation
+  (let* ((source (fx:make-cell '(1 2 3 4 5 6)))
+         (offset (fx:make-cell 0))
+         (filter (fx:make-cell nil))
+         (visible (fx:make-computed
+                   (lambda () (fx:collection-page (fx:cell-value source) 2
+                               :offset (fx:cell-value offset) :test (fx:cell-value filter)))))
+         (rows (fx:make-keyed-collection :id "slice" :source visible :key #'identity
+                  :render #'princ-to-string))
+         (session (make-instance 'fx:session :id "paging"))
+         (queue (fluxion.server:ensure-event-queue session)))
+    (unwind-protect
+         (flet ((order ()
+                  (let ((events (fluxion.server::dequeue-all-events queue :timeout 0)))
+                    (is (= 1 (length events)))
+                    (keyed-field (first events) "order"))))
+           (fx:component-mounted rows session)
+           (setf (fx:cell-value source) '(1 2 3 4 5 6 7))
+           (is (null (fluxion.server::dequeue-all-events queue :timeout 0)))
+           (setf (fx:cell-value offset) 2)
+           (is (equalp #("3" "4") (order)))
+           (fx:with-transaction
+             (setf (fx:cell-value offset) 0 (fx:cell-value filter) #'evenp))
+           (is (equalp #("2" "4") (order)))
+           (setf (fx:cell-value filter) nil)
+           (is (equalp #("1" "2") (order))))
+      (fx:dispose rows))))
+
 (test keyed-compact-order-round-trip
   ;; Include the empty list, inserts, deletes, moves in both directions
   ;; and changes which cannot be represented by just one key.

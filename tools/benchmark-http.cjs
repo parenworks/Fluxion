@@ -46,12 +46,15 @@ async function sample(command = 'sample') {
   const status = fs.readFileSync(`${dir}/status`, 'utf8');
   const memory = fs.readFileSync(`${dir}/smaps_rollup`, 'utf8');
   return {...stats, rssKiB: Number(memory.match(/Rss:\s+(\d+)/)[1]),
+    pssKiB: Number(memory.match(/^Pss:\s+(\d+)/m)[1]),
+    privateKiB: Number(memory.match(/Private_Clean:\s+(\d+)/)[1]) +
+                Number(memory.match(/Private_Dirty:\s+(\d+)/)[1]),
     threads: Number(status.match(/Threads:\s+(\d+)/)[1]),
     fds: fs.readdirSync(`${dir}/fd`).length, driver: process.cpuUsage(), at: now()};
 }
 
-function resources({heap, sessions, streams, writers, streamWorkers, rssKiB, threads, fds}) {
-  return {heap, sessions, streams, writers, streamWorkers, rssKiB, threads, fds};
+function resources({heap, sessions, streams, writers, streamWorkers, rssKiB, pssKiB, privateKiB, threads, fds}) {
+  return {heap, sessions, streams, writers, streamWorkers, rssKiB, pssKiB, privateKiB, threads, fds};
 }
 
 function costs(a, b) {
@@ -307,6 +310,26 @@ async function waitForHealth(predicate, message, timeout = 10000) {
   throw new Error(message);
 }
 
+async function fragmentProbe(user) {
+  const size = 8 * 1024 * 1024;
+  for (let trial = 1; trial <= 3; trial++) {
+    for (const kind of ['stall', 'mixed']) {
+      const expected = kind === 'stall' ? 'x'.repeat(size) :
+        ('<b class="row">'.padEnd(30, 'x') + '\n\u03bb').padEnd(1024, 'x').repeat(size / 1024);
+      const a = await sample('collect');
+      await control(`${kind} ${user.id}`);
+      const patch = await next(user, 'patch');
+      assert(patch.selector === '#slow' && patch.fragment === expected);
+      const {revision} = await next(user, 'cursor');
+      assert(revision > user.cursor);
+      user.cursor = revision;
+      const b = await sample();
+      log('fragment', {round: trial, kind, chars: size, ms: round(b.at - a.at),
+        rssBeforeKiB: a.rssKiB, ...costs(a, b)});
+    }
+  }
+}
+
 async function slowReader([slow, ...peers]) {
   assert(server === 'woo' && peers.length > 0, 'slow reader requires Woo and at least two clients');
   const start = await health();
@@ -413,6 +436,9 @@ async function streams(users, workers, baseline) {
     log('reconnect', {wave, ...result, ...resources(await sample())});
   }
   if (users.length === Math.max(...levels)) {
+    // Keep the slow-reader socket cold: repeated large reads can grow the
+    // kernel receive window enough to absorb the entire stall fixture.
+    if (process.env.FX_FRAGMENT_PROBE === '1') await fragmentProbe(users.at(-1));
     for (const rate of rates) await rateWindow(workers, rate, users);
     if (soak) log('soak-start', resources(await sample('collect')));
     for (let t = 0; t < soak; t += 10) {

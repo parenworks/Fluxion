@@ -368,6 +368,91 @@ checks sensitivity to edit count; one run is neither a repeatable timing
 comparison nor a long-duration soak. Do not set a 120 MiB service limit
 from the shorter result.
 
+## P3.2g: bounded updates
+
+These are **Fluxion-only** experiments. They do not rerun the four
+framework comparison or measure production capacity.
+
+### Large fragments
+
+```bash
+SERVERS=woo SCOPES=session LEVELS=16 WINDOW=1 WAVES=1 \
+  FX_FRAGMENT_PROBE=1 FX_SLOW_READER=1 tools/benchmark-http
+```
+
+Compare the [original runtime](tools/fragments-before.jsonl) at `b2728d5`
+with the [chunked runtime](tools/fragments-after.jsonl) using the same
+probe. For the baseline, use the new `tools/http-fixture.lisp` and
+`tools/benchmark-http.cjs` with the older runtime. Only the later samples
+include PSS and private memory. Three rounds, full GC before each sample,
+one actual SSE reader among 16 streams. Verify all 8,388,608 characters
+and the following cursor; mixed text includes quotes, line breaks and
+Greek lambda. Allocation includes constructing the Lisp fragment. Elapsed
+time includes Node reading, parsing and comparing the result.
+
+| Median | Plain before | Plain after | Mixed before | Mixed after |
+| --- | ---: | ---: | ---: | ---: |
+| Allocated B | 320,780,752 | 100,877,472 | 320,114,416 | 101,439,648 |
+| Elapsed ms | 443.77 | 381.10 | 435.84 | 388.57 |
+| GC ms | 22.19 | 1.50 | 6.42 | 1.63 |
+
+Woo now streams common JSON objects into UTF-8 chunks rather than
+building intermediate JSON, SSE and batch strings. Writes of at most
+16,384 characters keep Woo from repeatedly copying a multi-megabyte
+tail on partial writes. A formatter prepares a complete batch before
+delivery. There is **no total byte cap** on a batch or an application
+fragment. RSS sampled after the separate slow-reader exercise, before
+reaping, went from 514.6 to 263.4 MiB; these samples are not peaks.
+One early combined run did not provoke a partial write on the already
+warmed probe socket. Use different readers for content and backpressure.
+
+### Restoring filtered rows
+
+The browser adopts detached template nodes instead of cloning each
+new row and scans bulk incoming controls together. No hidden-row cache.
+[Full list](tools/compare/restoration.jsonl) and [50-row page](tools/compare/paging.jsonl),
+1,000 records, ten observations per action. Median time in ms until
+the last browser's post-reconciliation listener, not a paint timestamp:
+
+| Action | Changed rows | JSON B/viewer | 2 viewers | 6 viewers | 24 viewers |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Clear filter, full | 500 | 29,308 | 30.75 | 25.95 | 28.05 |
+| Clear filter, page | 25 | 1,381 | 1.75 | 2.05 | 5.25 |
+| Next page | 50 | 2,528 | 1.75 | 2.20 | 7.20 |
+| Previous page | 50 | 2,551 | 1.70 | 2.00 | 6.75 |
+
+Full restoration previously measured 30.15, 24.05 and 51.70 ms.
+Only the 24-viewer run improved; these small samples do not establish
+a general latency gain. Paging **changes the work**: a smaller visible
+set, ascending order rather than descending, and only 25 replacements.
+All 390 operations and 4,160 viewer observations passed, plus contested
+edits and gap recovery. When row 2 remains mounted its draft, focus and
+selection survive. Navigating away deliberately unmounts it. Returning
+creates a fresh input. See [commands](tools/compare/README.md#keyed-collection-exercise).
+
+### Ten-minute endurance
+
+```bash
+SERVERS=woo SCOPES=session LEVELS=256 FX_MAX_STREAMS=256 WINDOW=4 \
+  WAVES=3 SOAK=600 FX_SLOW_READER=1 tools/benchmark-http
+```
+
+[Raw run](tools/endurance-http.jsonl): 60 windows, 600.198 seconds,
+20,314,531 verified in-memory actions and 1,564,672 verified deliveries.
+Eight active request clients; 256 SSE streams, nine threads and 286
+descriptors in every window. Delivery p95 ranged from 2.363 to 4.188 ms.
+Sampled RSS 145.1-153.3 MiB, PSS 114.9-124.6 MiB and private pages
+110.3-118.4 MiB. GC used 15.45 seconds. After full GC the dynamic heap
+went from 68,152,432 to 68,188,912 bytes (+36,480). This is a finite
+retention check, not proof of leak freedom.
+
+Three reconnect waves passed. An extra stream received 503. A stalled
+reader recovered via overflow sync and a second stall timed out in
+18.86 s with 510 verified deliveries to 255 peers. Streams drained
+in 104.88 ms. RSS was 222.0 MiB before reap and 138.3 MiB after reap
+and full GC. Zero sessions, streams and active writers; nine threads
+and 22 descriptors, matching the pre-stream baseline.
+
 ## P3.2f: expanded benchmarks
 
 ### Production board sweep

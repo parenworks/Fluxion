@@ -60,7 +60,8 @@
 
 (defsystem "fluxion/woo"
   :description "Woo listener and asynchronous SSE transport."
-  :depends-on ("fluxion/web" "woo" "clack-handler-woo" "clack-socket" "cffi" "lev")
+  :depends-on ("fluxion/web" "woo" "clack-handler-woo" "clack-socket" "cffi" "lev"
+               "trivial-gray-streams")
   :components ((:file "src/woo-stream")))
 
 (defsystem "fluxion/hunchentoot"

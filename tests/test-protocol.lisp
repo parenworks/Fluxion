@@ -15,6 +15,28 @@
     (is (equal (format nil "event: test~%data: [~%data: 1,~%data: 2~%data: ]~%~%")
                (fx:format-sse-event event)))))
 
+(test woo-chunks-preserve-sse-framing
+  (let* ((text (concatenate 'string (make-string 65536 :initial-element #\a)
+                            (format nil "\"\\/~%~C~C" #\Tab (code-char #x3bb))))
+         (patch (fx:make-patch-event "#row" text))
+         (events (list patch
+                       (fluxion.server::compact-batch (list patch) 12)
+                       (make-instance 'fluxion.protocol:sse-event :type "fluxion-sync"
+                         :data `(("revision" . 13) ("patches" . ,(vector (fluxion.protocol:event-data patch)))))
+                       (make-instance 'fluxion.protocol:sse-event :type "custom" :id "a" :retry 17
+                         :data (make-instance 'multiline-json))))
+         (chunks (fluxion.server::woo-batch
+                  (lambda (out timeout)
+                    (declare (ignore timeout))
+                    (dolist (event events) (fx:write-sse-event event out))))))
+    (is (> (length chunks) 3))
+    (is (every (lambda (chunk) (<= 1 (length chunk) 65536)) chunks))
+    (is (equalp (apply #'concatenate '(vector (unsigned-byte 8)) chunks)
+                (babel:string-to-octets
+                 (with-output-to-string (out)
+                   (dolist (event events) (fx:write-sse-event event out)))
+                 :encoding :utf-8)))))
+
 (test sse-event-creation
   "Creating an SSE event stores type and data."
   (let ((e (make-instance 'fluxion.protocol:sse-event

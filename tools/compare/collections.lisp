@@ -14,13 +14,18 @@
        (writer (bt:make-lock "collection writer"))
        (serial (parse-integer (uiop:getenv "FX_TASKS")))
        (items (make-cell (loop for id from 1 to serial collect (cons id 0))))
+       (limit (when (uiop:getenv "PAGE_SIZE") (parse-integer (uiop:getenv "PAGE_SIZE"))))
+       (offset (make-cell 0))
        (filtered (make-cell nil))
        (sorted (make-cell nil))
        (visible (make-computed
                  (lambda ()
-                   (let* ((all (cell-value items))
-                          (rows (if (cell-value filtered) (remove-if #'oddp all :key #'car) all)))
-                     (if (cell-value sorted) (sort (copy-list rows) #'> :key #'car) rows))))))
+                   (let ((all (cell-value items)) (even (cell-value filtered)))
+                     (if limit
+                         (collection-page all limit :offset (cell-value offset)
+                           :test (when even (lambda (row) (evenp (car row)))))
+                         (let ((rows (if even (remove-if #'oddp all :key #'car) all)))
+                           (if (cell-value sorted) (sort (copy-list rows) #'> :key #'car) rows))))))))
   (fluxion.client:build-client :output-path #p"/tmp/static/fluxion.js")
   (register-component-factory app "list"
     (lambda () (make-keyed-collection :id "list" :source visible :key #'car :render #'label))
@@ -43,6 +48,9 @@
                         (setf (cell-value items) (rest old))))
     (action "/filter" (lambda (old) (declare (ignore old))
                         (setf (cell-value filtered) (not (cell-value filtered)))))
+    (when limit
+      (action "/next" (lambda (old) (declare (ignore old)) (incf (cell-value offset) limit)))
+      (action "/previous" (lambda (old) (declare (ignore old)) (decf (cell-value offset) limit))))
     (action "/sort" (lambda (old) (declare (ignore old))
                       (setf (cell-value sorted) (not (cell-value sorted))))))
   (unwind-protect

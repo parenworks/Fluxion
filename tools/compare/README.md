@@ -231,6 +231,24 @@ accept the next edit. Stop the app and verify the source has no remaining
 session subscriptions. These are serialised writes under contention,
 not concurrent conflict resolution.
 
+For the 1,000-record paging follow-up, compare the original exercise
+with a 50-row window. Run the cohorts sequentially, not concurrently:
+
+```bash
+TASKS=1000 tools/benchmark-collections > /tmp/full.jsonl
+TASKS=1000 node tools/compare/report-collections.cjs /tmp/full.jsonl
+TASKS=1000 PAGE_SIZE=50 tools/benchmark-collections > /tmp/page.jsonl
+TASKS=1000 PAGE_SIZE=50 node tools/compare/report-collections.cjs /tmp/page.jsonl
+```
+
+Paged cycles filter, unfilter and edit in ascending order. A filter fills
+the page with later matches. Recovery misses edits and filtering, **not**
+a descending sort that would remove the focused row. Ten next/previous
+pairs then check that newly mounted rows do not inherit removed drafts.
+`PAGE_SIZE` must be even, at least four and at most half the dataset.
+The page is deliberately shared in this benchmark so every browser sees
+the same revision. See [results and scope](../../BENCHMARKS.md#p32g-bounded-updates).
+
 ## Protocol
 
 1. Run two and six viewers separately. Rotate stack order once per round

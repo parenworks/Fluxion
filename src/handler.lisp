@@ -205,7 +205,7 @@ Returns a Clack response or NIL if the path is not an action route."
       (write-sse-event event send)
       (funcall send (format-sse-event event))))
 
-(defun stream-snapshot (app session revision reason)
+(defun stream-snapshot (app session revision reason &optional send)
   ;; Never infer authorization from a client-supplied selector, a cached
   ;; fragment or membership in the factory registry.
   (let ((*current-session* session)
@@ -219,9 +219,10 @@ Returns a Clack response or NIL if the path is not an action route."
                                                          (render component)))
                            patches))))
                (app-recovery-policies app)))
-    (stream-control "fluxion-sync"
-                    `(("revision" . ,revision) ("reason" . ,reason)
-                      ("patches" . ,(coerce (nreverse patches) 'vector))))))
+    (let ((event (make-instance 'sse-event :type "fluxion-sync"
+                  :data `(("revision" . ,revision) ("reason" . ,reason)
+                          ("patches" . ,(coerce (nreverse patches) 'vector))))))
+      (if send (send-stream-event send event) (format-sse-event event)))))
 
 (defun compact-operation (event)
   ;; Preserve application SSE metadata and custom payloads verbatim.
@@ -259,7 +260,7 @@ Returns a Clack response or NIL if the path is not an action route."
       ((null events) (send-stream-text send (format nil ": keepalive~%~%")))
       ((and cursor overflow)
        ;; A suffix of deltas is unsafe on a stale DOM. Never replay commands.
-       (send-stream-text send (stream-snapshot app session revision "overflow")))
+       (stream-snapshot app session revision "overflow" send))
       (t
        (let ((batch (and cursor compact (compact-batch events revision))))
          (when batch (return-from send-stream-batch (send-stream-event send batch))))
@@ -304,12 +305,11 @@ Returns a Clack response or NIL if the path is not an action route."
                  (cond ((eq-closed-p queue) nil)
                        (initial
                         (setf initial nil)
-                        (send-stream-text
-                         send (stream-snapshot
-                               app session revision
-                               (cond ((zerop (length cursor)) "initial")
-                                     ((string= cursor (write-to-string revision)) "reconnect")
-                                     (t "gap")))))
+                        (stream-snapshot app session revision
+                                         (cond ((zerop (length cursor)) "initial")
+                                               ((string= cursor (write-to-string revision)) "reconnect")
+                                               (t "gap"))
+                                         send))
                        (t (send-stream-batch app session queue send cursor timeout compact)))))
           (serve-stream (app-server app) app env queue writer #'batch cursor period))))))
 

@@ -320,10 +320,13 @@ socket writes occur under those locks.
 Woo uses a bounded per-app FIFO of formatting jobs. At most one job or
 write is outstanding per stream. An idle stream holds an async watcher
 and a keepalive timer, not a sleeping writer thread. A worker prepares
-one batch and signals =ev_async_send= under the queue lock. Only the
-socket owner writes, registers a flush callback, or frees the watchers.
-After a partial write, wait for Woo to drain before scheduling the next
-batch. A completed write does not mean the browser applied it. Shutdown
+one batch of UTF-8 chunks and signals =ev_async_send= under the queue lock.
+The socket owner writes one chunk per turn, registers flush callbacks
+and frees the watchers. After a partial write, wait for Woo to drain
+before scheduling the next chunk. A formatter still holds the complete
+encoded batch, not a constant-space stream. Chunk boundaries are not SSE
+event or revision boundaries. A completed write does not mean the
+browser applied it. Shutdown
 discards queued jobs; an already running application callback cannot be
 interrupted. Hunchentoot still writes inline on its request thread.
 See [[file:src/woo-stream.lisp][Woo integration]], [[file:DEPLOYMENT.md][capacity planning]] and [[file:tools/browser.cjs][browser checks]].

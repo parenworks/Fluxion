@@ -4,7 +4,9 @@ const path = require('node:path');
 
 const file = process.argv[2] || path.join(__dirname, 'collections.jsonl');
 const trials = fs.readFileSync(file, 'utf8').trim().split('\n').map(line => JSON.parse(line));
-const actions = ['insert', 'move', 'edit', 'delete', 'filter', 'sort', 'unfilter', 'unsort'];
+const page = Number(process.env.PAGE_SIZE || 0);
+const actions = page ? ['filter', 'unfilter', 'edit', 'next', 'previous'] :
+  ['insert', 'move', 'edit', 'delete', 'filter', 'sort', 'unfilter', 'unsort'];
 const median = xs => {
   xs.sort((a, b) => a - b);
   return (xs[Math.floor(xs.length / 2)] + xs[Math.floor((xs.length - 1) / 2)]) / 2;
@@ -18,11 +20,15 @@ for (const t of trials) {
   assert.equal(t.browser, trials[0].browser);
   assert.deepEqual(t.errors, []);
   assert.equal(t.writers, t.viewers - 1);
-  assert.equal(t.recovered, t.writers + 2);
+  assert.equal(t.pageSize ?? 0, page);
+  assert.equal(t.recovered, t.writers + (page ? 1 : 2));
   assert.equal(t.rows.length, t.cycles * actions.length);
   for (const [i, row] of t.rows.entries()) {
-    assert.equal(row.action, actions[i % actions.length]);
-    assert.equal(row.fragments, ({insert: 1, edit: 1, unfilter: t.tasks / 2})[row.action] || 0);
+    const sequence = !page ? actions : i < t.cycles * 3 ? actions.slice(0, 3) : actions.slice(3);
+    const index = page && i >= t.cycles * 3 ? i - t.cycles * 3 : i;
+    assert.equal(row.action, sequence[index % sequence.length]);
+    assert.equal(row.fragments, ({insert: 1, edit: 1, filter: page / 2,
+      unfilter: (page || t.tasks) / 2, next: page, previous: page})[row.action] || 0);
     assert.equal(row.bytes.length, t.viewers);
     assert.equal(row.dom.length, t.viewers);
     assert(row.dom.every(n => Number.isFinite(n) && n >= 0));

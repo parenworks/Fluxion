@@ -1,6 +1,22 @@
 ;;;; A mounted collection owns one immutable rendered view, not a DOM per item.
 (in-package #:fluxion.components)
 
+(defun collection-page (items limit &key (offset 0) test)
+  "Return at most LIMIT matching items in source order as a fresh list,
+and a second value indicating another match. OFFSET counts matches, not
+input rows. Stop at the first match beyond the page. Use in a computed
+cell over an ordered sequence; apply authorization before paging."
+  (check-type limit (integer 1 *))
+  (check-type offset (integer 0 *))
+  (let ((rows nil))
+    (map nil (lambda (item)
+               (when (or (not test) (funcall test item))
+                 (cond ((plusp offset) (decf offset))
+                       ((plusp limit) (push item rows) (decf limit))
+                       (t (return-from collection-page (values (nreverse rows) t))))))
+         items)
+    (values (nreverse rows) nil)))
+
 (defgeneric collection-source (collection)
   (:documentation "Return the Lattice cell supplying COLLECTION's ordered items."))
 

@@ -64,10 +64,17 @@
          (session (find id (sessions app)
                         :key (lambda (s) (serial (session-component s "meter"))))))
     (assert session)
-    (if (alexandria:starts-with-subseq "stall " command)
-        (push-event session (make-patch-event "#slow" (make-string (* 8 1024 1024)
-                                                                   :initial-element #\x)))
-        (push-events session (make-list 1025 :initial-element (make-remove-event "#stale"))))))
+    (cond
+      ((alexandria:starts-with-subseq "overflow " command)
+       (push-events session (make-list 1025 :initial-element (make-remove-event "#stale"))))
+      (t
+       (let ((text (make-string (* 8 1024 1024) :initial-element #\x)))
+         (when (alexandria:starts-with-subseq "mixed " command)
+           (loop for i from 0 below (length text) by 1024
+                 do (replace text "<b class=\"row\">" :start1 i)
+                    (setf (char text (+ i 30)) #\Newline
+                          (char text (+ i 31)) (code-char #x3bb))))
+         (push-event session (make-patch-event "#slow" text)))))))
 
 (defun report (app)
   (format t "~&BENCH ~D ~D ~D ~D ~D ~D ~D ~D ~D~%"
@@ -104,6 +111,7 @@
                      (progn
                        (cond ((equal command "collect") (sb-ext:gc :full t))
                              ((or (alexandria:starts-with-subseq "stall " command)
+                                  (alexandria:starts-with-subseq "mixed " command)
                                   (alexandria:starts-with-subseq "overflow " command))
                               (reader-probe app command))
                              ((equal command "reap")
