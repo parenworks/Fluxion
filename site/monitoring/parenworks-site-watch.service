@@ -1,0 +1,21 @@
+[Unit]
+Description=Record Parenworks site resources and HTTPS availability
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /usr/local/lib/parenworks-site-watch.py
+User=parenworks-site-watch
+Group=parenworks-site-watch
+StateDirectory=parenworks-site-metrics
+StateDirectoryMode=0750
+UMask=0027
+TimeoutStartSec=45s
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectControlGroups=yes
+ProtectKernelTunables=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX

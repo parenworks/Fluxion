@@ -13,6 +13,34 @@ session. Try Add one, reload, and compare with a private browser window.
 The count lasts until the in-memory session expires or the server restarts.
 Restart after changing the template or Lisp. CSS and SVG are served directly.
 
+Open a second tab in the same browser profile. Both counters should move
+together. Run =node site/check-tabs.cjs http://127.0.0.1:5310/= with
+Playwright Core and Chromium to exercise reconnects and out-of-order edits.
+
+* Stream monitoring
+
+The [[file:monitoring/][monitoring directory]] records the one-week observation of both project
+sites. The Python collector runs once per timer tick as the unprivileged
+=parenworks-site-watch= account. It reads systemd counters and release
+symlinks, checks the JavaScript runtime over HTTPS, and samples =/health=
+on loopback ports 5310 and 5311. Install the matching Caddy blocks before
+activating these builds: only local callers should have access to =/health=.
+SSE must not be compressed. No real browser sessions are created.
+
+The service expects the collector in =/usr/local/lib/= and appends JSON
+lines to =/var/lib/parenworks-site-metrics/samples.jsonl=. The timer has
+fixed dates, 19 December 2026 12:30 through 26 December 12:25 UTC, every
+five minutes. Change those dates before reusing it. No alerts are sent.
+
+#+begin_src sh
+systemctl list-timers parenworks-site-watch.timer
+python3 site/monitoring/week-report.py < /var/lib/parenworks-site-metrics/samples.jsonl
+#+end_src
+
+A reconnect with a cursor can be intentional. Error retries count attempts
+reported by the runtime, not visitors or confirmed outages. Disconnects
+include normal closes. A successful sample is not an end-to-end browser test.
+
 * Hosting
 
 This is a live application, not a static GitHub Pages bundle.

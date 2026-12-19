@@ -1,0 +1,14 @@
+[Unit]
+Description=Sample Kairos and Fluxion for seven days from 19 December 2026 at 12:30 UTC
+
+[Timer]
+OnCalendar=2026-12-19 12:30/5:00 UTC
+OnCalendar=2026-12-19 13..23:00/5:00 UTC
+OnCalendar=2026-12-20..25 *:00/5:00 UTC
+OnCalendar=2026-12-26 00..11:00/5:00 UTC
+OnCalendar=2026-12-26 12:00..25/5:00 UTC
+AccuracySec=5s
+RemainAfterElapse=no
+
+[Install]
+WantedBy=timers.target
