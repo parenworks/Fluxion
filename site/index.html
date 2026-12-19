@@ -1,0 +1,91 @@
+<a class="skip" href="#main">Skip to content</a>
+<svg width="0" height="0" aria-hidden="true" class="symbols" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+  <symbol id="external" viewBox="0 0 24 24"><path d="M5 19 19 5M7 5h12v12"/></symbol>
+  <symbol id="book" viewBox="0 0 24 24"><path d="M12 6C9 4 6 4 2 5v14c4-1 7-1 10 1 3-2 6-2 10-1V5c-4-1-7-1-10 1v14"/></symbol>
+</svg>
+<header>
+  <nav class="wrap" aria-label="Main">
+    <a class="brand" href="#main"><img src="/static/fluxion-dark.svg" width="145" height="37" alt="Fluxion"></a>
+    <div class="links">
+      <a href="#example">Live example</a>
+      <a href="#how">How it works</a>
+      <a href="#docs">Documentation</a>
+    </div>
+    <a class="github" href="https://github.com/parenworks/Fluxion">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" stroke="none" d="M12 .8a11.5 11.5 0 0 0-3.64 22.41c.58.1.78-.24.78-.55v-2.22c-3.2.7-3.87-1.36-3.87-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.04-.72.08-.7.08-.7 1.16.08 1.77 1.2 1.77 1.2 1.02 1.76 2.68 1.25 3.34.96.1-.75.4-1.25.73-1.54-2.56-.29-5.24-1.28-5.24-5.68 0-1.26.44-2.28 1.18-3.09-.12-.29-.51-1.46.12-3.05 0 0 .97-.31 3.16 1.18a11 11 0 0 1 5.76 0c2.2-1.49 3.16-1.18 3.16-1.18.63 1.59.24 2.76.12 3.05.74.81 1.18 1.83 1.18 3.09 0 4.42-2.7 5.39-5.26 5.68.41.35.78 1.05.78 2.12v3.22c0 .31.21.66.79.55A11.5 11.5 0 0 0 12 .8Z"/></svg>
+      GitHub <svg aria-hidden="true"><use href="#external"/></svg>
+    </a>
+  </nav>
+</header>
+<main id="main">
+  <section class="hero wrap" aria-labelledby="headline">
+    <div class="intro">
+      <div class="label"><i></i> Reactive web framework</div>
+      <h1 id="headline">Live interfaces<br>in <em>Common Lisp.</em></h1>
+      <p>Write components as Lisp classes. Keep state on the server. Fluxion streams HTML updates to the browser as your data changes.</p>
+      <div class="actions">
+        <a class="primary" href="#start">Get started <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+        <a class="secondary" href="https://github.com/parenworks/Fluxion/blob/main/GUIDE.org"><svg aria-hidden="true"><use href="#book"/></svg>Read the guide</a>
+      </div>
+    </div>
+    <img class="stack" src="/static/lattice.svg" alt="" width="660" height="550">
+  </section>
+  <section class="example wrap" id="example" aria-labelledby="demo">
+    <div class="sandbox">
+      <div class="toolbar">
+        <span><b aria-hidden="true">( )</b> counter.lisp</span>
+        <span class="live"><i></i> Live example</span>
+      </div>
+      <div class="split">
+        <div class="source">
+          <h2 class="sr" id="demo">Try a reactive component</h2>
+          <!-- source -->
+        </div>
+        <div class="preview">
+          <span class="label">Session counter</span>
+          <!-- counter -->
+        </div>
+      </div>
+    </div>
+    <p class="caption">Try <strong>Add one</strong>. A Lisp action changes one cell on the server. Only the counter updates, and each browser session has its own value.</p>
+  </section>
+  <section class="wrap section" id="how">
+    <div class="label">How it works</div>
+    <h2>From a cell to the screen.</h2>
+    <div class="steps">
+      <article><span>01</span><h3>Change a cell</h3><p>Lattice tracks dependencies as you read reactive values. A transaction batches related writes so components see the completed change.</p></article>
+      <article><span>02</span><h3>Render a component</h3><p>Define a CLOS class and render it with Spinneret. A change to a cell-backed slot triggers a fresh HTML fragment on the server.</p></article>
+      <article><span>03</span><h3>Patch the page</h3><p>Server-sent events carry updates to the browser. One shared runtime applies the changes. You don't need a separate frontend build.</p></article>
+    </div>
+  </section>
+  <section class="wrap section start" id="start">
+    <div>
+      <div class="label">Get started</div>
+      <h2>Run Fieldnotes.</h2>
+      <p>On Linux with Git, Bash, SBCL and Quicklisp installed, run the starter and open <code>http://127.0.0.1:5000</code>.</p>
+      <a class="textlink" href="https://github.com/parenworks/Fluxion/tree/main/starter">Explore the SQLite board <svg aria-hidden="true"><use href="#external"/></svg></a>
+    </div>
+    <pre><code>git clone https://github.com/parenworks/Fluxion.git
+cd Fluxion/starter
+./app dev</code></pre>
+  </section>
+  <section class="wrap section" id="docs">
+    <div class="label">Documentation</div>
+    <h2>Explore Fluxion.</h2>
+    <div class="docs">
+      <a href="https://github.com/parenworks/Fluxion/blob/main/GUIDE.org">Developer guide</a>
+      <a href="https://github.com/parenworks/Fluxion/blob/main/API.org">API reference</a>
+      <a href="https://github.com/parenworks/Fluxion/blob/main/DEPLOYMENT.org">Deployment</a>
+      <a href="https://github.com/parenworks/Fluxion/blob/main/LATTICE.org">Lattice semantics</a>
+      <a href="https://github.com/parenworks/Fluxion/blob/main/ARCHITECTURE.org">Architecture</a>
+      <a href="https://github.com/parenworks/Fluxion/blob/main/BENCHMARKS.org">Benchmarks</a>
+    </div>
+  </section>
+</main>
+<footer class="wrap">
+  <img src="/static/mark.svg" alt="" width="32" height="32">
+  <span>Built with Fluxion</span>
+  <a href="https://github.com/parenworks/Fluxion/blob/main/LICENSE">MIT License</a>
+  <a href="https://github.com/parenworks">Parenworks</a>
+</footer>

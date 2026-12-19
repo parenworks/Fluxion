@@ -1,0 +1,106 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 660 550" fill="none">
+  <defs>
+    <radialGradient id="aura">
+      <stop stop-color="#00c59d" stop-opacity=".41"/>
+      <stop offset="1" stop-color="#168ba6" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="glass" x1=".1" y1=".1" x2=".85" y2=".92">
+      <stop stop-color="#237574"/>
+      <stop offset=".22" stop-color="#123d49"/>
+      <stop offset=".67" stop-color="#112d42"/>
+      <stop offset="1" stop-color="#15746b"/>
+    </linearGradient>
+    <linearGradient id="rim">
+      <stop stop-color="#52eed1"/><stop offset=".12" stop-color="#1d756f"/>
+      <stop offset=".48" stop-color="#318e8e"/><stop offset=".52" stop-color="#63efda"/>
+      <stop offset=".67" stop-color="#217b85"/><stop offset="1" stop-color="#56e8d1"/>
+    </linearGradient>
+    <linearGradient id="edge">
+      <stop stop-color="#338d8c"/><stop offset=".045" stop-color="#183b4f"/>
+      <stop offset=".47" stop-color="#114351"/><stop offset=".52" stop-color="#277572"/>
+      <stop offset=".61" stop-color="#174957"/><stop offset=".95" stop-color="#0d333d"/>
+      <stop offset="1" stop-color="#30a59c"/>
+    </linearGradient>
+    <pattern id="grid" width="42" height="24" patternUnits="userSpaceOnUse">
+      <path d="M0 12 21 0l21 12-21 12Z" stroke="#7cded9" stroke-opacity=".19" stroke-width=".75"/>
+      <circle cy="12" r="1.2" fill="#8cf4eb" opacity=".54"/>
+    </pattern>
+    <path id="face" d="M145 145 315 48Q335 37 355 48L525 145Q546 157 525 169L355 266Q335 277 315 266L145 169Q124 157 145 145Z"/>
+    <path id="sides" d="M134.5 157v15q0 6 10.5 12l170 97q20 11 40 0l170-97q10.5-6 10.5-12v-15q0 6-10.5 12L355 266q-20 11-40 0L145 169q-10.5-6-10.5-12Z"/>
+    <g id="plate">
+      <use href="#sides" fill="url(#edge)" stroke="url(#rim)"/>
+      <use href="#face" fill="url(#glass)" stroke="url(#rim)" stroke-width="1.8"/>
+      <use href="#face" fill="url(#grid)" opacity=".72"/>
+      <use href="#face" transform="translate(335 157) scale(.92) translate(-335 -157)" stroke="#81f8d5" stroke-opacity=".28"/>
+      <path d="m163 187 53 30m231 3 33-19" stroke="#8dfde2" stroke-width="2" stroke-linecap="round"/>
+      <path d="m499 190 7-4m6-3 7-4" stroke="#ff9b62" stroke-width="3" stroke-linecap="round"/>
+    </g>
+    <g id="node">
+      <circle r="13" fill="currentColor" opacity=".08"/>
+      <circle r="8" stroke="currentColor" opacity=".5"/>
+      <circle r="4" fill="currentColor"/>
+    </g>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="7"/>
+    </filter>
+    <g id="letter" stroke="currentColor" stroke-width="13" stroke-linecap="round">
+      <path d="M22 89C53 89 27 30 65 30H71M39 70C44 60 51 59 61 59H66"/>
+      <circle cx="94" cy="30" r="9" fill="currentColor" stroke="none"/>
+      <circle cx="89" cy="59" r="9" fill="#ff985f" stroke="none"/>
+    </g>
+    <path id="wire1" d="M14 353l101-58q12-7 12-20v-25q0-12 12-19l84-48"/>
+    <path id="wire2" d="M456 186l66 38q14 8 14 21v50q0 12 13 20l80 46"/>
+    <path id="wire3" d="M578 98l-92 53q-12 7-12 19v24q0 10-13 18l-46 26"/>
+    <path id="wire4" d="M124 469l83-47q16-9 16-24v-25q0-14 13-22l68-39"/>
+  </defs>
+  <ellipse cx="335" cy="274" rx="325" ry="258" fill="url(#aura)"/>
+  <g stroke="#38828d" stroke-width="1" opacity=".65">
+    <path d="m54 207 120 69M109 116l205 117M36 290l91-52M80 411l144-82M154 73l81 46M215 40l95 55m138 246 148 85M602 255l-93 53M353 452l85 49m-135-52-87 50m154-72 138 78m-18-108 84 49M363 80l73-42M637 186l-110 63"/>
+    <path d="m68 248 93 54m287 153 156-89M256 510l74-42m241-348-93 53M200 92l-78 45M493 66l64 37M4 391l88-50" stroke-dasharray="3 5"/>
+    <path d="m63 320 67 39 207 118 283-162M69 147l201-115m140 8 154 88" opacity=".5"/>
+  </g>
+  <g color="#55ebc7">
+    <use href="#node" x="109" y="116"/><use href="#node" x="438" y="501"/>
+    <use href="#node" x="602" y="255"/><use href="#node" x="80" y="411"/>
+  </g>
+  <g color="#ff985f">
+    <use href="#node" x="54" y="207"/><use href="#node" x="596" y="426"/>
+    <use href="#node" x="436" y="38"/>
+  </g>
+  <use href="#plate" y="194" opacity=".81"/>
+  <g stroke="#7dffeb" stroke-width="2" opacity=".65">
+    <path d="M181 269v107m304-107v107M335 361v103" stroke-dasharray="2 6"/>
+    <path d="m182 368 135 78q18 10 36 0l139-79"/>
+  </g>
+  <use href="#plate" y="99" opacity=".92"/>
+  <path d="M155 280l160 92q20 11 40 0l166-95" stroke="#55f2ce" stroke-width="5" filter="url(#glow)"/>
+  <g stroke="#70e6d3" stroke-dasharray="3 5" opacity=".75">
+    <path d="M135 174v82m401-82v82M335 287v78M228 237v64M442 237v64"/>
+  </g>
+  <use href="#plate"/>
+  <g transform="matrix(1.5 .85 -1.5 .85 335 58)">
+    <use href="#letter" color="#38e9bd" filter="url(#glow)" opacity=".55"/>
+    <use href="#letter" x="3" y="3" color="#1a8d7a"/>
+    <use href="#letter" color="#68f8d6"/>
+  </g>
+  <g stroke-width="1.6" stroke-linecap="round">
+    <g opacity=".82" stroke="#46a59f">
+      <use href="#wire1"/><use href="#wire2"/><use href="#wire3"/><use href="#wire4"/>
+    </g>
+    <g class="pulse" stroke="#91ffe4" stroke-width="3" stroke-dasharray="19 287">
+      <use href="#wire1"/><use href="#wire2"/><use href="#wire3"/><use href="#wire4"/>
+    </g>
+  </g>
+  <g color="#ff985f"><use href="#node" x="124" y="469"/><use href="#node" x="456" y="186"/></g>
+  <g color="#65f7ce">
+    <use href="#node" x="14" y="353"/><use href="#node" x="223" y="183"/>
+    <use href="#node" x="629" y="361"/><use href="#node" x="578" y="98"/>
+    <use href="#node" x="415" y="238"/><use href="#node" x="304" y="312"/>
+  </g>
+  <style>
+    @media (prefers-reduced-motion:no-preference) {
+      .pulse { animation: signal 4.5s linear infinite; }
+      @keyframes signal { to { stroke-dashoffset: -306; } }
+    }
+  </style>
+</svg>

@@ -1,0 +1,44 @@
+#+title: Fluxion project site
+
+* Preview
+
+With SBCL and Quicklisp installed, run =./site/serve= from the checkout.
+Open http://127.0.0.1:5310/ (override with =PORT=). Stop with Ctrl-C.
+The launcher selects this checkout explicitly; it does not require Woo,
+Node or a database. The server loads =fluxion/hunchentoot= and
+=fluxion/client= and generates the browser runtime in memory.
+
+The page displays the actual [[file:counter.lisp][component source]] and mounts it in its own
+session. Try Add one, reload, and compare with a private browser window.
+The count lasts until the in-memory session expires or the server restarts.
+Restart after changing the template or Lisp. CSS and SVG are served directly.
+
+* Hosting
+
+This is a live application, not a static GitHub Pages bundle.
+Use a dedicated origin, run a single supervised process as an unprivileged
+user and proxy to the loopback listener. Preinstall the Lisp dependencies;
+use the same checkout for the application, runtime and brand assets.
+Serve the site at the origin root, not a subpath. Follow the
+[[file:../DEPLOYMENT.org][proxy notes]] for TLS, host forwarding, streaming without buffering and
+long timeouts. The example caps live streams at 64; measure actual capacity
+before publicity. The public routes omit application metrics.
+
+Before announcing a URL, run the browser check through the proxy, confirm
+the live counter and fresh session behaviour and verify restart recovery.
+Set the repository homepage to the approved HTTPS URL and configure its
+social preview using [[file:../brand/social.png][the social card]]. Do not expose Fieldnotes or any
+development register through the site.
+
+* Browser check
+
+With Chromium and Playwright Core available, run
+=node site/check.cjs http://127.0.0.1:5310/= in another terminal.
+This opens two isolated browser contexts and changes their disposable
+counters. Use only a local or staging instance.
+
+* Assets
+
+The original lattice drawing uses the [[file:../brand/README.org][Fluxion mark]]. Local Latin WOFF2
+subsets come from Fontsource: Space Grotesk variable 5.3.1 and IBM Plex
+Mono 400 5.3.2. The SIL Open Font Licenses are beside the font files.
