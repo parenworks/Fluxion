@@ -28,10 +28,10 @@
 
 (defparameter *packages-to-document*
   '("FLUXION.COMPONENTS" "FLUXION.CELLS" "FLUXION.SERVER"
-    "FLUXION.EVENTS" "FLUXION.PROTOCOL" "FLUXION.RENDER"
+    "FLUXION.EVENTS" "FLUXION.PROTOCOL" "FLUXION.RENDER" "FLUXION.SIGNALS"
     "FLUXION.VALIDATION" "FLUXION.HOOKS" "FLUXION.LOG" "FLUXION.CONFIG" "FLUXION.API"
     "FLUXION.CLIENT" "FLUXION"
-    "FLUXION.DB" "FLUXION.DB.QUERY" "FLUXION.DB.MODEL"
+    "FLUXION.DB" "FLUXION.DB.QUERY" "FLUXION.DB.MODEL" "FLUXION.DB.SQLITE" "FLUXION.DB.POSTGRESQL"
     "FLUXION.DB.REACTIVE" "FLUXION.DB.KAIROS" "FLUXION.RDB" "FLUXION.OUTBOX" "FLUXION.SESSION.DB"
     "FLUXION.USER" "FLUXION.AUTH"
     "FLUXION.BAN" "FLUXION.RATE"
@@ -46,6 +46,9 @@
     ("FLUXION.EVENTS" . "Events - SSE event constructors")
     ("FLUXION.PROTOCOL" . "Protocol - low-level SSE formatting")
     ("FLUXION.RENDER" . "Render - HTML page rendering helpers")
+    ("FLUXION.SIGNALS" . "Signals - browser state updates")
+    ("FLUXION.DB.SQLITE" . "SQLite backend")
+    ("FLUXION.DB.POSTGRESQL" . "PostgreSQL backend")
     ("FLUXION.VALIDATION" . "Validation - server-side form validation")
     ("FLUXION.HOOKS" . "Hooks - inter-module event communication with triggers, priorities, and switches")
     ("FLUXION.LOG" . "Log - structured logging with categories and levels")
@@ -347,6 +350,8 @@ Returns a list of (js-name params docstring) tuples."
   (format stream "** Data Attributes~%~%")
   (format stream "- =data-on-click= :: URL to POST when element is clicked~%")
   (format stream "- =data-on-submit= :: URL to POST when form is submitted~%")
+  (format stream "- =data-form-only= :: Submit this form and its parameters without reading or updating page signals~%")
+  (format stream "- =data-fluxion-draft= :: Preserve unsaved text by stable key across morphs in one patch root~%")
   (format stream "- =data-on-change= :: URL to POST when input value changes~%")
   (format stream "- =data-on-input= :: URL to POST on each input keystroke~%")
   (format stream "- =data-on-keydown= :: URL to POST on keydown (filters by data-key)~%")
@@ -356,7 +361,7 @@ Returns a list of (js-name params docstring) tuples."
   (format stream "- =data-confirm= :: Confirmation prompt before executing action~%~%")
   (format stream "** Signals~%~%")
   (format stream "Signals are client-side reactive state that persist across morphs ")
-  (format stream "and are automatically included in POST request bodies.~%"))
+  (format stream "and are included in action bodies unless the form opts out with =data-form-only=.~%"))
 
 ;;; -------------------------------------------------------
 ;;; Public API

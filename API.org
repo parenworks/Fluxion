@@ -1293,6 +1293,44 @@ Package: =fluxion.render=
 
 : Call the RENDER generic function on COMPONENT and return the HTML string.
 
+* Signals - browser state updates
+
+Package: =fluxion.signals=
+
+** Class: =signal-store=
+
+Slots:
+
+- =signals= :: Hash-table mapping signal names (strings) to values.
+
+** Generic Functions
+
+*** =alist-to-signals (store alist)=
+
+: Merge an alist of signal name/value pairs into STORE.
+
+*** =get-signal (store name)=
+
+: Retrieve the value of signal NAME from STORE.
+
+*** =merge-signals (store signals-plist)=
+
+: Merge a plist of signal name/value pairs into STORE.
+
+*** =set-signal (store name value)=
+
+: Set the value of signal NAME in STORE to VALUE.
+
+*** =signals-to-alist (store)=
+
+: Return the contents of STORE as an alist.
+
+** Functions
+
+*** =make-signal-store ()=
+
+: Create a new empty signal store.
+
 * Validation - server-side form validation
 
 Package: =fluxion.validation=
@@ -2512,6 +2550,51 @@ Slots:
 : If the model is new (no ID), inserts it.
 : If the model has an ID, updates the existing record.
 
+* SQLite backend
+
+Package: =fluxion.db.sqlite=
+
+** Class: =sqlite-backend=
+
+: SQLite database backend for Fluxion.
+
+Slots:
+
+- =database= :: Path to SQLite database file, or ":memory:" for in-memory.
+- =lock=
+- =handle= :: Active SQLite connection handle.
+
+** Functions
+
+*** =make-sqlite-backend (&key (database :memory:))=
+
+: Create a new SQLite backend. DATABASE is a file path or ":memory:".
+
+* PostgreSQL backend
+
+Package: =fluxion.db.postgresql=
+
+** Class: =postgresql-backend=
+
+: PostgreSQL database backend for Fluxion using Postmodern.
+
+Slots:
+
+- =database= :: Database name.
+- =user= :: Database user.
+- =password= :: Database password.
+- =host= :: Database host.
+- =port= :: Database port.
+- =use-ssl= :: SSL mode (:no, :yes, :try).
+- =connection= :: Active Postmodern connection.
+- =lock= :: Lock to serialize access to the single connection.
+
+** Functions
+
+*** =make-postgresql-backend (&key (database fluxion) (user postgres) (password ) (host localhost) (port 5432) (use-ssl no))=
+
+: Create a new PostgreSQL backend.
+
 * Reactive queries - commit-driven Lattice projections
 
 Package: =fluxion.db.reactive=
@@ -3424,6 +3507,8 @@ These functions are available globally in the browser after loading the Fluxion 
 
 - =data-on-click= :: URL to POST when element is clicked
 - =data-on-submit= :: URL to POST when form is submitted
+- =data-form-only= :: Submit this form and its parameters without reading or updating page signals
+- =data-fluxion-draft= :: Preserve unsaved text by stable key across morphs in one patch root
 - =data-on-change= :: URL to POST when input value changes
 - =data-on-input= :: URL to POST on each input keystroke
 - =data-on-keydown= :: URL to POST on keydown (filters by data-key)
@@ -3434,4 +3519,4 @@ These functions are available globally in the browser after loading the Fluxion 
 
 ** Signals
 
-Signals are client-side reactive state that persist across morphs and are automatically included in POST request bodies.
+Signals are client-side reactive state that persist across morphs and are included in action bodies unless the form opts out with =data-form-only=.

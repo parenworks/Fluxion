@@ -139,3 +139,21 @@ change and the [[file:ARCHITECTURE.org][compatibility gates]] before any public 
 bounded UTF-8 chunks; batches and application fragments still need sizing.
 [[file:GUIDE.org][Collection pages]] bound visible rows. Defer scroll virtualisation until
 an application requires continuous navigation and an explicit draft policy.
+
+* P4 - Application-led development
+
+** DONE Exercise a local development register
+Mnemosyne shares Kairos queries between the TUI and the browser.
+Independent live sessions follow CLI commits, historical views stay
+pinned and an opt-in editor checks for conflicting versions. Compare
+saved bases and follow individual records. This is single-user use.
+
+** DONE Reduce action and form boilerplate
+[[file:DEVELOPER-EXPERIENCE.org][Field notes]] describe the two changes motivated by the editor:
+bounded field decoding and form-local submission. Strata's search
+component uses both on its companion branch.
+
+** TODO Validate adoption and release
+Get an independent developer to extend Fieldnotes from the guide alone.
+Review [[file:RELEASE.org][release gates]], including Strata's client rollout. Do not infer
+long-term maintainability from fixture coverage.

@@ -1,3 +1,6 @@
+#+title: Why choose Fluxion?
+#+subtitle: A proposed developer and operator acceptance test
+
 * P4 field notes: Mnemosyne
 
 The first real editor reused ordinary Kairos queries, CLOS records and
@@ -18,8 +21,6 @@ The writer lock, conflict policy and repository freshness belong to the
 application. The whole-register render, session traversal and polling
 loop still merit review after use. This is not yet a novice usability
 study or evidence about long-term maintenance.
-#+title: Why choose Fluxion?
-#+subtitle: A proposed developer and operator acceptance test
 
 * The application worth winning
 

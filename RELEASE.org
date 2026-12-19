@@ -1,0 +1,77 @@
+#+title: Fluxion candidate notes
+#+options: toc:nil num:nil ^:{}
+
+* Scope
+
+Candidate for the next minor release after the ASDF 1.0.0 baseline,
+not a published version. Use the commit ID to identify the candidate.
+The version and public tag are deliberately left for release approval.
+
+- =fx:action-field= is the only new public function relative to
+  =e9b8aec=. It is also available as =fluxion.validation:action-field=.
+  Comparison of external names across 32 runtime packages gives 703 to
+  705 names including re-exports, with no removals. This checks names,
+  not all argument lists or behavioural contracts.
+- Forms can opt in to =data-form-only=. Ship the compiled client with
+  the server. Older clients submit via shared signals. Existing forms
+  retain their semantics. See [[file:GUIDE.org][the guide]] for an example.
+- Keep literal field names explicit with =:parameter-keys :string=.
+  Strata needs its companion change. Do not deploy unmodified main
+  assuming literal keys. No storage conversion is needed by these changes.
+
+* Public surface
+
+Prefer the =fluxion= / =fx= package for application code and documented
+module packages for optional services. Double-colon names, private slot
+layouts and generated JavaScript internals are not application contracts.
+The [[file:API.org][Org reference]] is generated, including signals and both SQL adapters.
+Run =just docs= to regenerate and =just check-docs= in a fresh SBCL
+process to check for missing packages and reference drift. Both need
+the optional dependencies, including Kairos. Without Just:
+
+#+begin_src sh
+sbcl --non-interactive --load tools/reference.lisp --eval '(fluxion.docs::check-reference)'
+#+end_src
+
+* Verification
+
+Linux x86-64, SBCL 2.6.11, Chromium 159, local dependency sources.
+Tests are described under [[file:README.org][Running the tests]]. No production services
+are required. Disposable PostgreSQL and offline browser checks use
+Bubblewrap. The downstream Strata probe uses the migration worktree.
+
+| Suite | Checks passed |
+|-------+---------------|
+| Core including typed fields | 862 |
+| SQLite and extensions | 656 |
+| Disposable PostgreSQL | 108 |
+| Kairos | 26 |
+| CLoak and Switchyard | 499 + 198 |
+| Strata 5a00c8f model/component, API, MCP | 50 + 15 + 38 |
+
+Woo and Hunchentoot browser checks cover recovery and drafts. Five
+system isolation checks and the downstream render/HTTP probes also
+passed. The Mnemosyne Chromium fixture checks that journal text is not
+resent on navigation. Strata emits a notification job compilation warning
+about =strata.app:*app*=; the isolated tests do not run background jobs.
+
+* Build and rollback
+
+#+begin_src sh
+archive=$(tools/package-source /tmp/fluxion-release HEAD)
+FX_DEPS=/path/to/installed/asdf/sources tools/test-distribution "$archive"
+#+end_src
+
+The archive contains committed source, not installed dependencies.
+Keep the previous server and its JS together. To roll back, revert
+dependent applications to a compatible build before switching the pair;
+check a reconnect and submit a form. Avoid rolling back application data.
+
+* Pending before stable publication
+
+- Review the [[file:ARCHITECTURE.org::*Before a public release][deployment checks]], including a proxy soak and restore drill.
+- Exercise fresh external installation, dependency versions and licence
+  notices for any binary distributions. The local install is offline.
+- Verify Strata login, channel selection and search in a staged browser.
+- Review the candidate, assign a version and regenerate the archive
+  from the approved tagged commit. No release is implied by this file.

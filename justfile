@@ -63,32 +63,10 @@ load-test:
 
 # Generate API.org from live introspection
 docs:
-    {{sbcl}} --non-interactive \
-      --eval '(require :asdf)' \
-      --eval '(push #P"{{fluxion_path}}" asdf:*central-registry*)' \
-      --eval '(asdf:load-system :fluxion)' \
-      --eval '(asdf:load-system :fluxion/client)' \
-      --eval '(asdf:load-system :fluxion/db-sqlite)' \
-      --eval '(asdf:load-system :fluxion/db-reactive)' \
-      --eval '(asdf:load-system :fluxion/db-kairos)' \
-      --eval '(asdf:load-system :fluxion/outbox)' \
-      --eval '(asdf:load-system :fluxion/config)' \
-      --eval '(asdf:load-system :fluxion/api)' \
-      --eval '(asdf:load-system :fluxion/db-pg)' \
-      --eval '(asdf:load-system :fluxion/rdb)' \
-      --eval '(asdf:load-system :fluxion/session-db)' \
-      --eval '(asdf:load-system :fluxion/user)' \
-      --eval '(asdf:load-system :fluxion/auth)' \
-      --eval '(asdf:load-system :fluxion/ban)' \
-      --eval '(asdf:load-system :fluxion/rate)' \
-      --eval '(asdf:load-system :fluxion/cache)' \
-      --eval '(asdf:load-system :fluxion/mail)' \
-      --eval '(asdf:load-system :fluxion/profile)' \
-      --eval '(asdf:load-system :fluxion/hooks)' \
-      --eval '(asdf:load-system :fluxion/log)' \
-      --eval '(asdf:load-system :fluxion/migrate)' \
-      --eval '(load "tools/generate-docs.lisp")' \
-      --eval '(fluxion.docs:generate)'
+    {{sbcl}} --non-interactive --load tools/reference.lisp --eval '(fluxion.docs:generate)'
+
+check-docs:
+    {{sbcl}} --non-interactive --load tools/reference.lisp --eval '(fluxion.docs::check-reference)'
 
 # Build the client runtime JS
 build-client:

@@ -39,6 +39,7 @@ for the framework boundaries, behavioural guarantees and design trade-offs.
 The [[file:ROADMAP.org][development roadmap]] tracks completed and upcoming work.
 The [[file:DEVELOPER-EXPERIENCE.org][developer experience plan]] describes the
 application and deployment exercises we want each release to pass.
+See the [[file:RELEASE.org][candidate notes]] for compatibility, validation and outstanding release checks.
 For reactive computation without the web stack, load
 =(ql:quickload "fluxion/lattice")= and use =fluxion.cells= or =fluxion.lattice=.
 
