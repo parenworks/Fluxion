@@ -4,6 +4,17 @@
 (in-package #:fluxion.tests)
 (in-suite validation-suite)
 
+(test action-field-contract
+  (let ((p '(("id" . "001") ("id" . "22") ("Title" . "  ") (:id . "0"))))
+    (is (= 1 (fx:action-field p "id" :type :integer :min 1 :max 1)))
+    (is (= 0 (fx:action-field p :id :type :integer)))
+    (is (equal "  " (fx:action-field p "Title" :max 2)))
+    (is (eq :missing (nth-value 1 (fx:action-field p "title"))))
+    (is (eq :invalid (nth-value 1 (fx:action-field p "id" :choices '("Open" "Done")))))
+    (is (null (fx:action-field p "id" :type :integer :min 2)))
+    (dolist (bad '(nil 3 "" "3.5" "-2" " 4" "2e4" "123456789012345678901"))
+      (is (eq :invalid (nth-value 1 (fx:action-field (list (cons "n" bad)) "n" :type :integer)))))))
+
 ;;; -------------------------------------------------------
 ;;; Validation result basics
 ;;; -------------------------------------------------------

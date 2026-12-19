@@ -592,11 +592,16 @@ ROOT defaults to document."
                                                                  (chain e (prevent-default))
                                                                  (let ((action-url (chain el (get-attribute "data-on-submit")))
                                                                        (form-data (new (-form-data el))))
-                                                                   (chain form-data (for-each
-                                                                                     (lambda (value key)
-                                                                                       (fluxion-set-signal key value))))
-                                                                   (fluxion-post action-url
-                                                                                 (fluxion-merge-body el))))))
+                                                                   (if (chain el (has-attribute "data-form-only"))
+                                                                       (let ((body (chain -object (from-entries form-data))))
+                                                                         (fluxion-post action-url
+                                                                           (chain -object (assign body (fluxion-collect-params el)))))
+                                                                       (progn
+                                                                         (chain form-data (for-each
+                                                                                           (lambda (value key)
+                                                                                             (fluxion-set-signal key value))))
+                                                                         (fluxion-post action-url
+                                                                                       (fluxion-merge-body el))))))))
                                  (setf (@ el _fluxion-submit-bound) t))))))
 
         ;; data-on-change=\"/path\" - for checkboxes, selects, radio buttons

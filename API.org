@@ -1307,6 +1307,14 @@ Slots:
 
 ** Functions
 
+*** =action-field (params key &key (type string) min max choices)=
+
+: Read the first exact KEY in a Fluxion action alist. Return a string or
+: an unsigned decimal :INTEGER, and NIL. On failure return NIL and :MISSING
+: or :INVALID. MIN and MAX bound string length or integer value, inclusive.
+: Integer input must be a string of 1-20 ASCII digits. CHOICES, when present,
+: is a list of allowed decoded values. No interning or whitespace trimming.
+
 *** =add-error (result field message)=
 
 : Add an error MESSAGE for FIELD to RESULT. Only the first error per field is kept.
@@ -1999,6 +2007,7 @@ This package re-exports symbols from other Fluxion packages for convenience. All
 
 ** From =fluxion.validation=
 
+- =action-field=
 - =clear-error-events=
 - =errors-alist=
 - =field-error=

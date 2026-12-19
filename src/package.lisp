@@ -94,6 +94,7 @@
    #:errors-alist
    #:errors-plist
    #:validate
+   #:action-field
    #:validation-error-events
    #:clear-error-events
    ;; Built-in validators
@@ -267,7 +268,7 @@
   (:import-from #:fluxion.protocol
    #:format-sse-event #:write-sse-event)
   (:import-from #:fluxion.validation
-   #:validate #:valid-p #:field-error #:errors-alist
+   #:validate #:valid-p #:field-error #:errors-alist #:action-field
    #:validation-error-events #:clear-error-events)
   (:export
    ;; Components
@@ -317,5 +318,5 @@
    ;; Protocol
    #:format-sse-event #:write-sse-event
    ;; Validation
-   #:validate #:valid-p #:field-error #:errors-alist
+   #:validate #:valid-p #:field-error #:errors-alist #:action-field
    #:validation-error-events #:clear-error-events))

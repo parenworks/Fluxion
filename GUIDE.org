@@ -102,6 +102,27 @@ Computed cells derive their value from other cells and recompute automatically.
 
 ** Debouncing Input Events
 
+For editors, use =data-form-only= on the form. Submit sends its successful
+controls and the form's =data-param-*= values (which take precedence),
+without copying the controls into page signals or sending unrelated signals.
+Repeated names use the last control, not a list. This is for text forms,
+not uploads. Without the attribute the shared signal behaviour is unchanged.
+Use the matching client runtime; older clients ignore the attribute.
+
+#+begin_src lisp
+(:form :data-on-submit "/save" :data-form-only "true" :data-param-op "save"
+  (:input :name "priority" :value "2")
+  (:textarea :name "body" :data-fluxion-draft "note-42")
+  (:button :type "submit" "Save"))
+
+;; With :parameter-keys :string, field names are exact, case-sensitive strings.
+(fx:action-field params "priority" :type :integer :min 0 :max 4)
+(fx:action-field params "body" :min 1 :max 200000)
+#+end_src
+
+Check the second value for =:missing= or =:invalid= when the distinction
+matters. The helper does not authorise an action or check record versions.
+
 For live-as-you-type inputs (sliders, text fields), use =data-debounce= to throttle the frequency of POST requests. The value is in milliseconds:
 
 #+begin_src lisp

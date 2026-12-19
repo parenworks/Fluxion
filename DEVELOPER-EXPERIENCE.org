@@ -1,3 +1,23 @@
+* P4 field notes: Mnemosyne
+
+The first real editor reused ordinary Kairos queries, CLOS records and
+Fluxion draft keys. A separate application JS build was unnecessary.
+Two concrete problems appeared:
+
+- Every action had to repeat literal lookup, numeric parsing and range
+  checks. =fx:action-field= replaces that code without imposing a form
+  class, error UI or transaction model.
+- Form submission promoted a private journal body to a page-wide signal.
+  The next unrelated click sent it again. =data-form-only= keeps the
+  payload local to the submit. The default remains compatible.
+
+Mnemosyne's disposable Chromium test follows a CLI commit in two live
+sessions, keeps a third historical session pinned, rejects a competing
+edit and checks that subsequent navigation contains no journal body.
+The writer lock, conflict policy and repository freshness belong to the
+application. The whole-register render, session traversal and polling
+loop still merit review after use. This is not yet a novice usability
+study or evidence about long-term maintenance.
 #+title: Why choose Fluxion?
 #+subtitle: A proposed developer and operator acceptance test
 

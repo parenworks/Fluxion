@@ -3,6 +3,27 @@
 
 (in-package #:fluxion.validation)
 
+(defun action-field (params key &key (type :string) min max choices)
+  "Read the first exact KEY in a Fluxion action alist. Return a string or
+an unsigned decimal :INTEGER, and NIL. On failure return NIL and :MISSING
+or :INVALID. MIN and MAX bound string length or integer value, inclusive.
+Integer input must be a string of 1-20 ASCII digits. CHOICES, when present,
+is a list of allowed decoded values. No interning or whitespace trimming."
+  (let ((pair (assoc key params :test #'equal)))
+    (unless pair (return-from action-field (values nil :missing)))
+    (let* ((raw (cdr pair))
+           (value (and (stringp raw)
+                       (ecase type
+                         (:string raw)
+                         (:integer (and (<= 1 (length raw) 20)
+                                        (every (lambda (c) (char<= #\0 c #\9)) raw)
+                                        (parse-integer raw))))))
+           (size (if (stringp value) (length value) value)))
+      (if (and value (or (not min) (<= min size)) (or (not max) (<= size max))
+               (or (not choices) (member value choices :test #'equal)))
+          (values value nil)
+          (values nil :invalid)))))
+
 ;;; -------------------------------------------------------
 ;;; Validation result
 ;;; -------------------------------------------------------
