@@ -14,7 +14,7 @@ This document is the integration design for =337b22e= (reactive baseline)
 and =c4f9458= (database line). "Contract" describes behaviour to preserve.
 "Proposed" means a design choice to evaluate, not an available API. The
 reactive specification is [[file:LATTICE.org][Lattice]]. See [[file:fluxion.asd][the ASDF definitions]] for exact
-dependencies, [[file:GUIDE.md][the guide]] for recipes and [[file:API.md][the API reference]] for signatures.
+dependencies, [[file:GUIDE.org][the guide]] for recipes and [[file:API.org][the API reference]] for signatures.
 
 * Module boundaries
 
@@ -189,7 +189,7 @@ a temporary key index and marks the matched prefix as already seen.
 This preserves duplicate detection even when an insertion repeats an
 earlier key. The wire order is materialised only for structural changes.
 Store HTML as a base string only when every character fits. See the
-[[file:BENCHMARKS.md][memory profile]] for the cost of scanning and compacting rows.
+[[file:BENCHMARKS.org][memory profile]] for the cost of scanning and compacting rows.
 
 The default =fluxion-keyed= event sends =from= and =to= collection revisions,
 changed row HTML and, only for structural changes, the complete =order= of keys.
@@ -266,7 +266,7 @@ conditional update checks that number to acknowledge or reschedule after
 the handler returns. Only the current attempt can update the row. External
 effects remain the consumer's responsibility. The [[file:tools/test-outbox][process exit test]] covers
 both loss of the writer after commit and loss of the worker after a durable
-effect but before acknowledgement. See [[file:GUIDE.md][the guide]] for limits and usage.
+effect but before acknowledgement. See [[file:GUIDE.org][the guide]] for limits and usage.
 
 ** Commit-driven projections
 
@@ -292,7 +292,7 @@ through the transaction boundary, including retrieval of the insert ID.
 
 This is synchronous latest-state reconciliation, not a snapshot shared by
 all subscribers, nor an outbox. Use an external commit feed or periodic
-refresh for other writers. See [[file:GUIDE.md][the guide]] and the [[file:tests/test-db-reactive.lisp][race and delivery tests]].
+refresh for other writers. See [[file:GUIDE.org][the guide]] and the [[file:tests/test-db-reactive.lisp][race and delivery tests]].
 
 * Concurrency and lifetime
 
@@ -329,7 +329,7 @@ event or revision boundaries. A completed write does not mean the
 browser applied it. Shutdown
 discards queued jobs; an already running application callback cannot be
 interrupted. Hunchentoot still writes inline on its request thread.
-See [[file:src/woo-stream.lisp][Woo integration]], [[file:DEPLOYMENT.md][capacity planning]] and [[file:tools/browser.cjs][browser checks]].
+See [[file:src/woo-stream.lisp][Woo integration]], [[file:DEPLOYMENT.org][capacity planning]] and [[file:tools/browser.cjs][browser checks]].
 
 ** Stream recovery
 
@@ -359,7 +359,7 @@ missing session produces =fluxion-expired=, not a replacement identity.
 This repairs current state for opted-in components. It is not an atomic
 multi-component snapshot, multi-tab fan-out, offline editing or replay.
 Applications must still coordinate concurrent writes and persist business
-events. See [[file:GUIDE.md][the guide]] and [[file:tools/browser-fixture.lisp][the isolated browser fixture]].
+events. See [[file:GUIDE.org][the guide]] and [[file:tools/browser-fixture.lisp][the isolated browser fixture]].
 
 ** Compact patch streams
 
@@ -414,7 +414,7 @@ valid without equivalent workloads, server settings and hardware.
 Linux x86-64, SBCL 2.6.11, isolated ASDF sources and libev. The temporary
 PostgreSQL cluster had no route to the workstation's database server.
 The browser used Chromium 159 with Playwright Core 1.66.0. Run the commands
-under [[file:README.md][Running the tests]] to repeat the checks.
+under [[file:README.org][Running the tests]] to repeat the checks.
 
 | Target | Revision or environment | Result |
 |--------+-------------------------+--------------------------------------------------|
@@ -451,7 +451,7 @@ upgrade unmodified Strata main assuming equivalent parameter handling.
   change with this framework version. The old database branch's literal
   keys are no longer the implicit default.
 - The browser check covers a forced outage, a delayed snapshot, queue
-  overflow and a lost action response. The [[file:BENCHMARKS.md][HTTP and SSE baseline]] covers
+  overflow and a lost action response. The [[file:BENCHMARKS.org][HTTP and SSE baseline]] covers
   concurrent actions, reconnect waves and mixed traffic. Repeat behind
   the deployment proxy, with slow readers and sustained database work.
 - Keep shared graphs as the compatibility default. HTTP scaling depends

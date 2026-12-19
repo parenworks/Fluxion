@@ -2,7 +2,7 @@
 ;;;; Fluxion - API documentation generator
 ;;;;
 ;;;; Introspects all exported symbols from Fluxion packages and
-;;;; generates API.md from docstrings and type information.
+;;;; generates API.org from docstrings and type information.
 ;;;;
 ;;;; Usage:
 ;;;;   (ql:quickload '(:fluxion :fluxion/client
@@ -13,6 +13,8 @@
 ;;;;                   :fluxion/hooks :fluxion/migrate))
 ;;;;   (load "tools/generate-docs.lisp")
 ;;;;   (fluxion.docs:generate)
+
+(require :sb-introspect)
 
 (defpackage #:fluxion.docs
   (:use #:cl)
@@ -83,7 +85,7 @@
     ((fboundp sym)
      :function)
     ((find-class sym nil)
-     :class)
+     (if (subtypep sym 'condition) :condition :class))
     ((boundp sym)
      :variable)
     ;; Check if it's a condition type (defined via define-condition)
@@ -120,26 +122,33 @@
       ""))
 
 ;;; -------------------------------------------------------
-;;; Markdown generation
+;;; Org generation
 ;;; -------------------------------------------------------
 
 (defun write-header (stream)
-  (format stream "# Fluxion API Reference~%~%")
-  (format stream "Auto-generated from source docstrings.~%~%")
-  (format stream "---~%~%"))
+  (format stream "#+title: Fluxion API Reference~%#+options: toc:2 num:nil ^:{}~%~%")
+  (format stream "Generated from source docstrings by [[file:tools/generate-docs.lisp][the API generator]]. Run =just docs= to rebuild.~%~%"))
 
 (defun write-package-header (stream pkg-name)
   (let ((desc (cdr (assoc pkg-name *package-descriptions* :test #'string=))))
-    (format stream "## ~A~%~%" (or desc pkg-name))
-    (format stream "Package: `~(~A~)`~%~%" pkg-name)))
+    (format stream "* ~A~%~%" (or desc pkg-name))
+    (format stream "Package: =~(~A~)=~%~%" pkg-name)))
+
+(defun write-docstring (stream doc)
+  ;; Literal lines preserve indentation and prevent docstrings from
+  ;; introducing Org headings, keywords or executable blocks.
+  (when doc
+    (dolist (line (uiop:split-string doc :separator '(#\Newline)))
+      (format stream ":~@[ ~A~]~%" (unless (zerop (length line)) (string-right-trim " " line))))
+    (terpri stream)))
 
 (defun write-symbol-entry (stream sym type)
   (let ((doc (symbol-doc sym type))
         (name (string-downcase (symbol-name sym))))
     (case type
       (:class
-       (format stream "### Class: `~A`~%~%" name)
-       (when doc (format stream "~A~%~%" doc))
+       (format stream "** Class: =~A=~%~%" name)
+       (write-docstring stream doc)
        ;; Show slots
        (let ((class (find-class sym nil)))
          (when class
@@ -151,13 +160,13 @@
                 (dolist (slot slots)
                   (let ((sname (sb-mop:slot-definition-name slot))
                         (sdoc (documentation slot t)))
-                    (format stream "- **`~(~A~)`**~@[ - ~A~]~%"
+                    (format stream "- =~(~A~)=~@[ :: ~A~]~%"
                             sname sdoc)))
                 (format stream "~%")))))))
 
       (:condition
-       (format stream "### Condition: `~A`~%~%" name)
-       (when doc (format stream "~A~%~%" doc))
+       (format stream "** Condition: =~A=~%~%" name)
+       (write-docstring stream doc)
        (let ((class (find-class sym nil)))
          (when class
            (handler-bind ((warning #'muffle-warning))
@@ -166,36 +175,16 @@
               (let ((supers (mapcar #'class-name
                                     (sb-mop:class-direct-superclasses class))))
                 (when (remove 'condition supers)
-                  (format stream "Inherits from: ~{`~(~A~)`~^, ~}~%~%"
+                  (format stream "Inherits from: ~{=~(~A~)=~^, ~}~%~%"
                           (remove 'condition supers)))))))))
 
-      (:generic-function
-       (let ((ll (function-lambda-list sym)))
-         (format stream "**`~A (~A)`**" name (format-lambda-list ll)))
-       (when doc (format stream " - ~A" doc))
-       (format stream "~%~%"))
-
-      (:function
-       (let ((ll (function-lambda-list sym)))
-         (format stream "**`~A (~A)`**" name (format-lambda-list ll)))
-       (when doc (format stream " - ~A" doc))
-       (format stream "~%~%"))
-
-      (:macro
-       (let ((ll (function-lambda-list sym)))
-         (format stream "**`~A (~A)`** *(macro)*" name (format-lambda-list ll)))
-       (when doc (format stream " - ~A" doc))
-       (format stream "~%~%"))
-
-      (:variable
-       (format stream "**`~A`** *(variable)*" name)
-       (when doc (format stream " - ~A" doc))
-       (format stream "~%~%"))
-
+      ((:generic-function :function :macro)
+       (let ((*print-pretty* nil))
+         (format stream "*** =~A (~A)=~%~%" name (format-lambda-list (function-lambda-list sym))))
+       (write-docstring stream doc))
       (t
-       (format stream "**`~A`**" name)
-       (when doc (format stream " - ~A" doc))
-       (format stream "~%~%")))))
+       (format stream "*** =~A=~%~%" name)
+       (write-docstring stream doc)))))
 
 (defun type-sort-key (type)
   "Sort order for symbol categories."
@@ -255,11 +244,10 @@
                                 #'string<)))
         (dolist (home sorted-homes)
           (let ((syms (sort (gethash home groups) #'string< :key #'symbol-name)))
-            (format stream "### From `~(~A~)`~%~%" home)
+            (format stream "** From =~(~A~)=~%~%" home)
             (dolist (sym syms)
-              (format stream "- `~(~A~)`~%" (symbol-name sym)))
-            (format stream "~%"))))
-      (format stream "---~%~%"))))
+              (format stream "- =~(~A~)=~%" (symbol-name sym)))
+            (terpri stream)))))))
 
 ;;; -------------------------------------------------------
 ;;; Client-side JavaScript API extraction
@@ -344,34 +332,31 @@ Returns a list of (js-name params docstring) tuples."
 
 (defun write-client-api-section (stream)
   "Write the client-side JavaScript API section."
-  (format stream "## Client Runtime (JavaScript)~%~%")
-  (format stream "Package: `fluxion.js` (served at `/static/fluxion.js`)~%~%")
+  (format stream "* Client Runtime (JavaScript)~%~%")
+  (format stream "Package: =fluxion.js= (served at =/static/fluxion.js=)~%~%")
   (format stream "These functions are available globally in the browser after ")
   (format stream "loading the Fluxion client runtime.~%~%")
-  (format stream "### Functions~%~%")
+  (format stream "** Functions~%~%")
   (let ((fns (extract-client-functions)))
     (if fns
         (dolist (entry fns)
           (destructuring-bind (js-name params doc) entry
-            (format stream "**`~A(~A)`**" js-name params)
-            (when (plusp (length doc))
-              (format stream " - ~A" doc))
-            (format stream "~%~%")))
+            (format stream "*** =~A(~A)=~%~%" js-name params)
+            (when (plusp (length doc)) (write-docstring stream doc))))
         (format stream "*No public client functions found.*~%~%")))
-  (format stream "### Data Attributes~%~%")
-  (format stream "- **`data-on-click`** - URL to POST when element is clicked~%")
-  (format stream "- **`data-on-submit`** - URL to POST when form is submitted~%")
-  (format stream "- **`data-on-change`** - URL to POST when input value changes~%")
-  (format stream "- **`data-on-input`** - URL to POST on each input keystroke~%")
-  (format stream "- **`data-on-keydown`** - URL to POST on keydown (filters by data-key)~%")
-  (format stream "- **`data-param-*`** - Parameters collected and sent with the POST body~%")
-  (format stream "- **`data-bind`** - Two-way signal binding for input elements~%")
-  (format stream "- **`data-text`** - One-way text binding from signal to element content~%")
-  (format stream "- **`data-confirm`** - Confirmation prompt before executing action~%~%")
-  (format stream "### Signals~%~%")
+  (format stream "** Data Attributes~%~%")
+  (format stream "- =data-on-click= :: URL to POST when element is clicked~%")
+  (format stream "- =data-on-submit= :: URL to POST when form is submitted~%")
+  (format stream "- =data-on-change= :: URL to POST when input value changes~%")
+  (format stream "- =data-on-input= :: URL to POST on each input keystroke~%")
+  (format stream "- =data-on-keydown= :: URL to POST on keydown (filters by data-key)~%")
+  (format stream "- =data-param-*= :: Parameters collected and sent with the POST body~%")
+  (format stream "- =data-bind= :: Two-way signal binding for input elements~%")
+  (format stream "- =data-text= :: One-way text binding from signal to element content~%")
+  (format stream "- =data-confirm= :: Confirmation prompt before executing action~%~%")
+  (format stream "** Signals~%~%")
   (format stream "Signals are client-side reactive state that persist across morphs ")
-  (format stream "and are automatically included in POST request bodies.~%~%")
-  (format stream "---~%"))
+  (format stream "and are automatically included in POST request bodies.~%"))
 
 ;;; -------------------------------------------------------
 ;;; Public API
@@ -395,21 +380,23 @@ Returns a list of (js-name params docstring) tuples."
                     (unless (eq type current-type)
                       (setf current-type type)
                       (unless (member type '(:class :condition))
-                        (format s "### ~A~%~%" (type-heading type))))
-                    (write-symbol-entry s sym type))))
-              (format s "---~%~%")))))
+                        (format s "** ~A~%~%" (type-heading type))))
+                    (write-symbol-entry s sym type))))))))
     ;; Client-side API section
     (write-client-api-section s)))
 
 (defun generate (&key (output-path nil))
-  "Generate API.md from live package introspection.
-OUTPUT-PATH defaults to the Fluxion project root API.md."
+  "Generate API.org from live package introspection.
+OUTPUT-PATH defaults to the Fluxion project root API.org."
+  (dolist (name *packages-to-document*)
+    (unless (find-package name)
+      (error "Missing package ~A. Load the documentation dependencies before generating." name)))
   (let ((path (or output-path
-                  (asdf:system-relative-pathname "fluxion" "API.md"))))
+                  (asdf:system-relative-pathname "fluxion" "API.org"))))
     (let ((content (generate-to-string)))
       (with-open-file (out path :direction :output
                                 :if-exists :supersede
                                 :external-format :utf-8)
-        (write-string content out)))
-    (format t "~&Generated ~A (~D bytes)~%" path (length (generate-to-string)))
+        (write-string content out))
+      (format t "~&Generated ~A (~D characters)~%" path (length content)))
     path))

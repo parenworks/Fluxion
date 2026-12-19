@@ -1,15 +1,16 @@
-# HTTP and streaming benchmarks
+#+title: HTTP and streaming benchmarks
+#+options: toc:2 num:nil ^:{}
 
 These are measurements of a small Fluxion application, not a framework
-ranking or a production capacity guarantee. [Lattice](LATTICE.org) measures
+ranking or a production capacity guarantee. [[file:LATTICE.org][Lattice]] measures
 reactive computation without sockets. This suite measures HTTP responses and
-SSE frames read and validated by a separate process. [Chromium checks](tools/browser.cjs)
+SSE frames read and validated by a separate process. [[file:tools/browser.cjs][Chromium checks]]
 cover DOM behavior, not throughput.
 
-## P3.2: shared task board
+* P3.2: shared task board
 
-How long does it take for **every viewer** to see the correct board after
-one person toggles a task? The [four implementations and protocol](tools/compare/README.md)
+How long does it take for *every viewer* to see the correct board after
+one person toggles a task? The [[file:tools/compare/README.org][four implementations and protocol]]
 use the same twelve rows, single SQLite writer and browser assertions.
 This is a local comparison of the specific stacks, not a framework ranking.
 
@@ -27,7 +28,7 @@ open count and twelve task labels must also match. Resource columns are
 means across the four trials. Bytes include both directions on loopback.
 
 | Viewers | Stack | Last DOM ms | Last frame ms | Bytes/edit | Server CPU ms/edit | Server RSS MiB |
-| ---: | --- | --- | --- | ---: | ---: | ---: |
+|------+-----+-----+-----+------+------+------|
 | 2 | Fluxion / Woo | 1.6 / 1.8 / 2.0 | 5.3 / 13.7 / 16.4 | 2,256 | 0.45 | 169.8 |
 | 2 | htmx / Node | 1.8 / 2.3 / 2.6 | 9.9 / 17.2 / 18.0 | 1,894 | 0.50 | 65.0 |
 | 2 | Datastar / Node | 1.7 / 2.0 / 2.2 | 5.0 / 13.6 / 14.3 | 1,909 | 0.53 | 64.7 |
@@ -49,25 +50,25 @@ The next experiment compares smaller patch boundaries on the same transport.
 
 Reference environment: Intel Core i7-13620H, Linux 7.3.6, Chromium
 159.0.8154.58, Playwright 1.66.0, SBCL 2.6.11, Woo 20261129 snapshot,
-Fluxion `7d24be4`, Node 26.15.0, Elixir 1.18.4 and OTP 27. SQLite used
+Fluxion =7d24be4=, Node 26.15.0, Elixir 1.18.4 and OTP 27. SQLite used
 the system library for Lisp and Elixir and Node's bundled library for
 the hypermedia pair. Private tmpfs, local HTTP, one Chromium process
 with isolated contexts, paced edits, no WAN or disk latency. The rejoin
 check is a fresh page, not a test of automatic offline recovery. These
 are neither saturation results nor production service targets.
 
-[Raw trials](tools/compare/baseline.jsonl) include per-viewer times,
+[[file:tools/compare/baseline.jsonl][Raw trials]] include per-viewer times,
 startup metadata, thread counts, resource deltas and rejoin timings.
-Run `node tools/compare/report.cjs` to regenerate the extended table
+Run =node tools/compare/report.cjs= to regenerate the extended table
 without launching servers.
 
-## P3.2a: targeted board updates
+* P3.2a: targeted board updates
 
 This paired experiment reruns the original full-board fixture and a
-[targeted variant](tools/compare/board.lisp) on the same Fluxion revision.
+[[file:tools/compare/board.lisp][targeted variant]] on the same Fluxion revision.
 Both use the same queue implementation, SQLite workload and loopback
 environment. The targeted variant computes the public labels once per
-commit and sends two `inner` patches per viewer: the changed task and
+commit and sends two =inner= patches per viewer: the changed task and
 then the summary. Full snapshots still cover initial load and recovery.
 No client or wire format change is required.
 
@@ -78,7 +79,7 @@ missed two edits, recovered the same page via a gap snapshot, and checked
 the next two SSE selectors in order. These probes were not timed.
 
 | Viewers | Patch | Last DOM ms (p50 / p95 / p99) | Last frame p95 ms | Bytes/edit | CPU ms/edit | RSS MiB |
-| ---: | --- | --- | ---: | ---: | ---: | ---: |
+|------+-----+-----+------+------+------+------|
 | 2 | Full | 1.5 / 1.8 / 1.9 | 13.7 | 2,255 | 0.45 | 177.3 |
 | 2 | Targeted | 1.4 / 1.7 / 1.8 | 13.4 | 1,786 | 0.40 | 177.3 |
 | 6 | Full | 1.7 / 2.0 / 2.3 | 16.4 | 4,617 | 0.65 | 177.3 |
@@ -92,40 +93,40 @@ There was no measurable RSS saving. Compare within this run, not against
 the earlier four-stack baseline. The cost of a larger initial render with
 stable IDs is outside this window, as are insertion, deletion and reorder.
 
-[Reproduce the comparison](tools/compare/README.md#targeted-rendering-experiment)
-or run `node tools/compare/report.cjs tools/compare/regions.jsonl` against
-the [raw trials](tools/compare/regions.jsonl).
+[[file:tools/compare/README.org::*Targeted rendering experiment][Reproduce the comparison]]
+or run =node tools/compare/report.cjs tools/compare/regions.jsonl= against
+the [[file:tools/compare/regions.jsonl][raw trials]].
 
-## P3.2b: keyed collection payloads
+* P3.2b: keyed collection payloads
 
-The [encoded event probe](tools/keyed-payloads.lisp) edits the first
-label from `open` to `done`, then moves the first item to the end.
-Compare the UTF-8 length of one `fluxion-keyed` SSE event with one
-`fluxion-patch` morph of the same resulting collection. SBCL 2.6.11:
+The [[file:tools/keyed-payloads.lisp][encoded event probe]] edits the first
+label from =open= to =done=, then moves the first item to the end.
+Compare the UTF-8 length of one =fluxion-keyed= SSE event with one
+=fluxion-patch= morph of the same resulting collection. SBCL 2.6.11:
 
 | Rows | Edit bytes | Rotation bytes | Full morph bytes |
-| ---: | ---: | ---: | ---: |
+|------+------+------+------|
 | 12 | 127 | 137 | 721 |
 | 100 | 127 | 578 | 5,211 |
 | 1,000 | 127 | 5,979 | 52,913 |
 
 The edit rendered one row; rotation rendered none. In the default format
-structural changes send all keys. These are single event sizes, **not** loopback
+structural changes send all keys. These are single event sizes, *not* loopback
 traffic or timings. They exclude stream cursors, HTTP and TCP overhead.
 The constant edit size here depends on using the same key and label in
 each run. To reproduce from the project root with ASDF configured:
 
-```lisp
+#+begin_src lisp
 (asdf:load-system "fluxion/web")
 (load "tools/keyed-payloads.lisp")
-```
+#+end_src
 
-## P3.2c: compact patch streams
+* P3.2c: compact patch streams
 
-The [five-configuration run](tools/compare/README.md#compact-stream-comparison)
+The [[file:tools/compare/README.org::*Compact stream comparison][five-configuration run]]
 uses the same twelve-row board, machine, runtimes, isolated loopback and
 SQLite tmpfs as P3.2. The two Fluxion variants differ only in the page's
-[compact stream opt-in](GUIDE.md#compact-patch-streams). Both send the
+[[file:GUIDE.org::*Compact patch streams][compact stream opt-in]]. Both send the
 changed row and summary. Competitors use the original implementations.
 
 Five rounds at each viewer count, rotating the starting configuration,
@@ -136,7 +137,7 @@ Frame timing ends at a callback, not display scanout. Bytes are total
 loopback traffic per edit, including requests and acknowledgements.
 
 | Viewers | Stack | Last DOM ms (p50 / p95 / p99) | Last frame p95 ms | Bytes/edit | CPU ms/edit | RSS MiB |
-| ---: | --- | --- | ---: | ---: | ---: | ---: |
+|------+-----+-----+------+------+------+------|
 | 2 | Fluxion targeted | 1.4 / 1.7 / 1.8 | 13.8 | 1,789 | 0.42 | 175.9 |
 | 2 | htmx | 1.8 / 2.3 / 2.4 | 17.4 | 1,894 | 0.46 | 65.2 |
 | 2 | Fluxion compact | 1.3 / 1.6 / 1.8 | 16.0 | 1,561 | 0.34 | 175.0 |
@@ -156,28 +157,28 @@ faster rendering. CPU tick resolution is coarse. LiveView still used the
 least traffic and Fluxion had the highest RSS. This is a paced local
 workload, not a capacity result or a production memory comparison.
 
-Keyed reorders are **not** part of the timed board. The separate
-[event probe](tools/keyed-payloads.lisp) produced compact edits of 103
+Keyed reorders are *not* part of the timed board. The separate
+[[file:tools/keyed-payloads.lisp][event probe]] produced compact edits of 103
 bytes at all three sizes and rotations of 61, 61 and 62 bytes for 12,
 100 and 1,000 rows. The 1,000-row rotation sends the moved key and index
 instead of a 5,979-byte default keyed event. The compact size includes
 its cursor, while the default event excludes the separate cursor.
 Complex permutations can still require the complete key order.
 
-Regenerate the extended table from [raw trials](tools/compare/compact.jsonl)
-with `node tools/compare/report.cjs tools/compare/compact.jsonl`.
+Regenerate the extended table from [[file:tools/compare/compact.jsonl][raw trials]]
+with =node tools/compare/report.cjs tools/compare/compact.jsonl=.
 
-## P3.2d: memory and allocation
+* P3.2d: memory and allocation
 
-The [six-viewer compact board rerun](tools/compare/memory.jsonl) averaged
-161.7 MiB server RSS, versus 176.0 MiB in the [earlier five trials](tools/compare/compact.jsonl).
+The [[file:tools/compare/memory.jsonl][six-viewer compact board rerun]] averaged
+161.7 MiB server RSS, versus 176.0 MiB in the [[file:tools/compare/compact.jsonl][earlier five trials]].
 Traffic remained 2,504 bytes/edit and last-viewer DOM p95 was 1.8 ms.
 These are sequential runs, not interleaved pairs. The board uses fixed
-targets, **not** keyed collections. It samples the running process without
+targets, *not* keyed collections. It samples the running process without
 forcing GC. Do not attribute the RSS difference to smaller keyed views or
 treat it as a guaranteed saving.
 
-### Startup
+** Startup
 
 Linux x86-64, SBCL 2.6.11, same host as P3.2c. Medians of three fresh
 processes per case, with compiled dependencies cached. The staged process
@@ -188,7 +189,7 @@ without intermediate forced collections. No listener, database connection
 or user session is present in either profile.
 
 | Stage | Heap before change MiB | Heap after change MiB | New RSS pre/post GC MiB |
-| --- | ---: | ---: | ---: |
+|-----+------+------+------|
 | Bare SBCL, separate process | 27.12 | 27.12 | 44.62 / 120.79 |
 | ASDF | 29.56 | 29.56 | 81.99 / 125.93 |
 | Lattice | 32.43 | 32.43 | 126.61 / 126.63 |
@@ -204,28 +205,28 @@ or user session is present in either profile.
 
 Heap is SBCL dynamic usage immediately after a full collection, not total
 process memory. Even bare SBCL went from 30.60 to 27.12 MiB dynamic usage
-while RSS **rose** about 76 MiB. A full GC can touch previously nonresident
+while RSS *rose* about 76 MiB. A full GC can touch previously nonresident
 core pages. RSS also includes native code and shared mappings. Application
 post-GC RSS fell from 143.00 to 135.29 MiB, private pages from 108.71 to
 101.13 MiB, and proportional set size from 115.08 to 107.49 MiB.
 
-The web layer now depends on `ironclad/core`, which supplies the same
+The web layer now depends on =ironclad/core=, which supplies the same
 OS random source and hex encoding. No token generation code changed.
 Optional systems such as user accounts still load full Ironclad. Expect
 less benefit when those features or other dependencies load it anyway.
 
-### Session and collection costs
+** Session and collection costs
 
-The [workloads](tools/memory-workloads.lisp) use session graphs, warm each
+The [[file:tools/memory-workloads.lisp][workloads]] use session graphs, warm each
 registry to its measured size, reap it and run three mount/update/reap
 cycles per process. Medians over nine cycles, against the preceding empty
-post-GC baseline. Retained bytes are for the **whole mounted session**,
-not just the changed row. Update allocation is `get-bytes-consed` per
+post-GC baseline. Retained bytes are for the *whole mounted session*,
+not just the changed row. Update allocation is =get-bytes-consed= per
 viewer per change over 20 changes, excluding the explicit profiling GCs.
 No sockets, database, SSE formatting or client DOM in these measurements.
 
 | Scenario | Sessions | Retained B/session old / new | Allocated B/update old / new |
-| --- | ---: | ---: | ---: |
+|-----+------+------+------|
 | Empty, just mounted | 512 | 625 / 628 | - |
 | One input, 32 computed cells and an effect, after edits | 256 | 18,016 / 18,013 | 5,625 / 5,695 |
 | 12 rows, edit one label | 256 | 7,824 / 5,637 | 3,459 / 1,834 |
@@ -245,11 +246,11 @@ representation. Different HTML, keys and dependency graphs change costs.
 
 Each reaping pass checked session count and source subscriptions. The
 largest absolute post-reap difference from the warmed baseline in the
-new in-process cohorts was 3,712 bytes **across the whole cohort**.
+new in-process cohorts was 3,712 bytes *across the whole cohort*.
 
-### Real streams
+** Real streams
 
-The [socket run](tools/memory-streams.jsonl) uses the existing HTTP fixture
+The [[file:tools/memory-streams.jsonl][socket run]] uses the existing HTTP fixture
 with per-session graphs, eight warm-up users then three cohorts of 64,
 two reconnect waves each. Median post-GC heap difference from mounted
 sessions to open streams: 4.73 KiB/stream on Woo and 39.52 KiB/stream on
@@ -259,50 +260,50 @@ thread/descriptor counts were stable at 9/22 and 8/20 respectively.
 Post-reap heap varied by 384 bytes on Woo and 7,808 bytes on Hunchentoot
 across the three 64-user cohorts. This short run cannot exclude slow leaks.
 
-### Reproduce
+** Reproduce the memory profile
 
-Run from the root with Linux `/proc`, bubblewrap, SBCL, Node and offline
-ASDF sources. The board also needs the [browser setup](tools/compare/README.md).
+Run from the root with Linux =/proc=, bubblewrap, SBCL, Node and offline
+ASDF sources. The board also needs the [[file:tools/compare/README.org][browser setup]].
 Pass a local Lisp launcher to the wrappers if necessary. The bare case
-always starts `$SBCL` (default `sbcl`) without init files or ASDF.
+always starts =$SBCL= (default =sbcl=) without init files or ASDF.
 
-```bash
+#+begin_src bash
 tools/benchmark-memory > /tmp/memory.jsonl
 SCOPES=session LEVELS=8,64,64,64 WINDOW=1 WAVES=2 tools/benchmark-http > /tmp/streams.jsonl
 node tools/report-memory.cjs tools/memory-before.jsonl /tmp/memory.jsonl /tmp/streams.jsonl
 STACKS=fluxion-compact VIEWERS=6 ROUNDS=5 tools/benchmark-compare > /tmp/board.jsonl
 node tools/compare/report.cjs /tmp/board.jsonl
-```
+#+end_src
 
-`node tools/report-memory.cjs` checks the committed [before](tools/memory-before.jsonl)
-and [after](tools/memory-after.jsonl) profiles plus the stream samples.
-To regenerate the control, run the same three profiler files (`benchmark-memory`,
-`memory-profile.lisp`, `memory-workloads.lisp`) in a separate checkout of
-`0576bb4`. `before` and `after` arrays within **each** JSON record mean
+=node tools/report-memory.cjs= checks the committed [[file:tools/memory-before.jsonl][before]]
+and [[file:tools/memory-after.jsonl][after]] profiles plus the stream samples.
+To regenerate the control, run the same three profiler files (=benchmark-memory=,
+=memory-profile.lisp=, =memory-workloads.lisp=) in a separate checkout of
+=0576bb4=. =before= and =after= arrays within *each* JSON record mean
 before/after the explicit GC: dynamic bytes, RSS KiB, PSS KiB and private
-clean + dirty KiB. `allocated` is bytes, `cpuUs` and `gcUs` are microseconds
+clean + dirty KiB. =allocated= is bytes, =cpuUs= and =gcUs= are microseconds
 for the operation, not including sampling or the explicit collection.
 
-## P3.2e: production images
+* P3.2e: production images
 
-**Use the uncompressed executable as the default for this board.** It
+*Use the uncompressed executable as the default for this board.* It
 needs no source checkout or separate SBCL installation. The compressed
 executable is much smaller on disk but starts more slowly and uses more
 resident memory. Clearing ASDF state saves little here and can break
 applications that do runtime system discovery.
 
-The [image comparison](tools/compare/README.md#production-image-comparison)
+The [[file:tools/compare/README.org::*Production image comparison][image comparison]]
 uses the compact task board on SBCL 2.6.11, Linux x86-64, the same host
 and Chromium as P3.2d. Each of six variants ran in all six positions,
 with an isolated server, browser, database and loopback per trial.
 Six viewers, 15 warm-up edits and 100 measured edits per trial: 3,600
-edits and 21,600 verified viewer observations. **All 36 trials passed**,
+edits and 21,600 verified viewer observations. *All 36 trials passed*,
 including concurrent writes, fresh rejoin, recovery from a missed pair of
 edits, the next compact patch, SQLite counters and clean pipe-driven exit.
 
-### File size and startup
+** File size and startup
 
-Medians in milliseconds from [raw trials](tools/compare/images.jsonl).
+Medians in milliseconds from [[file:tools/compare/images.jsonl][raw trials]].
 Ready is the server's message; health includes sampling its memory and
 issuing a checked HTTP request. First HTML is the network portion of
 the first Chromium page navigation after that probe, not time from spawn.
@@ -310,7 +311,7 @@ Image sizes exclude the common 34,881-byte JS file and native libraries.
 The separate core also needs the matching 1,999,128-byte SBCL runtime.
 
 | Variant | Image MiB | Ready ms | Health ms | First HTML ms |
-| --- | ---: | ---: | ---: | ---: |
+|-----+------+------+------+------|
 | Development | - | 997.2 | 1,017.5 | 9.7 |
 | Prebuilt JS, minimal ASDF | - | 922.2 | 942.4 | 11.6 |
 | Saved core | 126.73 | 50.8 | 73.3 | 12.0 |
@@ -323,10 +324,10 @@ or reading them from cold disk. The controls share a primed compiler
 cache. The four packaged variants include starting a second bubblewrap
 sandbox without the source tree, compiler cache or Quicklisp. They load
 prebuilt JavaScript and open a new SQLite database only at runtime.
-`prebuilt` also omits loading the Parenscript system, so its difference
-from `development` is not just JS generation time.
+=prebuilt= also omits loading the Parenscript system, so its difference
+from =development= is not just JS generation time.
 
-### Memory and update costs
+** Memory and update costs
 
 Median server memory in MiB: immediately after ready, after measured
 edits with all six streams open, then after a forced full GC with those
@@ -334,7 +335,7 @@ same streams open. The last column pools last-viewer DOM latencies from
 600 timed edits per variant. Every trial used 2,504 bytes/edit rounded.
 
 | Variant | RSS initial / active / GC | PSS initial / active / GC | Heap after GC | DOM p95 ms |
-| --- | ---: | ---: | ---: | ---: |
+|-----+------+------+------+------|
 | Development | 140.2 / 146.4 / 140.1 | 110.1 / 117.0 / 110.8 | 62.2 | 1.8 |
 | Prebuilt JS, minimal ASDF | 154.8 / 140.1 / 140.0 | 125.4 / 110.7 / 110.6 | 61.6 | 1.8 |
 | Saved core | 90.1 / 119.4 / 133.0 | 84.8 / 114.0 / 127.6 | 51.1 | 1.8 |
@@ -342,7 +343,7 @@ same streams open. The last column pools last-viewer DOM latencies from
 | Compressed executable | 147.3 / 147.8 / 148.6 | 142.2 / 142.7 / 143.6 | 51.1 | 1.7 |
 | Executable, ASDF state cleared | 89.5 / 119.0 / 133.6 | 84.5 / 114.0 / 128.5 | 50.3 | 1.8 |
 
-Compare against **this run's** control rather than the earlier 161.7 MiB
+Compare against *this run's* control rather than the earlier 161.7 MiB
 figure: the compiler cache, fixture startup and health probe differ.
 Active RSS dropped 26.7 MiB for the executable, but PSS dropped just
 2.3 MiB and private pages rose from 110.4 to 114.2 MiB. After GC the
@@ -351,11 +352,11 @@ artifacts have their own mappings; proportional accounting depends on
 what other processes share. Do not turn an RSS difference into an
 estimate of physical RAM saved across deployments.
 
-### Does 120 MiB hold up?
+** Does 120 MiB hold up?
 
-**No.** All six uncompressed executable trials ended the 100-edit window
+*No.* All six uncompressed executable trials ended the 100-edit window
 below 120 MiB RSS, but one was within 0.03 MiB of the threshold. A
-[separate 1,000-edit check](tools/compare/images-long.jsonl) ran all six
+[[file:tools/compare/images-long.jsonl][separate 1,000-edit check]] ran all six
 variants once, without any explicit GC until after the timed window.
 The executable reached 123.6 MiB compared with 154.9 MiB for development.
 Even the ASDF-cleared executable reached 122.9 MiB. After forced GC the
@@ -368,22 +369,22 @@ checks sensitivity to edit count; one run is neither a repeatable timing
 comparison nor a long-duration soak. Do not set a 120 MiB service limit
 from the shorter result.
 
-## P3.2g: bounded updates
+* P3.2g: bounded updates
 
-These are **Fluxion-only** experiments. They do not rerun the four
+These are *Fluxion-only* experiments. They do not rerun the four
 framework comparison or measure production capacity.
 
-### Large fragments
+** Large fragments
 
-```bash
+#+begin_src bash
 SERVERS=woo SCOPES=session LEVELS=16 WINDOW=1 WAVES=1 \
   FX_FRAGMENT_PROBE=1 FX_SLOW_READER=1 tools/benchmark-http
-```
+#+end_src
 
-Compare the [original runtime](tools/fragments-before.jsonl) at `b2728d5`
-with the [chunked runtime](tools/fragments-after.jsonl) using the same
-probe. For the baseline, use the new `tools/http-fixture.lisp` and
-`tools/benchmark-http.cjs` with the older runtime. Only the later samples
+Compare the [[file:tools/fragments-before.jsonl][original runtime]] at =b2728d5=
+with the [[file:tools/fragments-after.jsonl][chunked runtime]] using the same
+probe. For the baseline, use the new =tools/http-fixture.lisp= and
+=tools/benchmark-http.cjs= with the older runtime. Only the later samples
 include PSS and private memory. Three rounds, full GC before each sample,
 one actual SSE reader among 16 streams. Verify all 8,388,608 characters
 and the following cursor; mixed text includes quotes, line breaks and
@@ -391,7 +392,7 @@ Greek lambda. Allocation includes constructing the Lisp fragment. Elapsed
 time includes Node reading, parsing and comparing the result.
 
 | Median | Plain before | Plain after | Mixed before | Mixed after |
-| --- | ---: | ---: | ---: | ---: |
+|-----+------+------+------+------|
 | Allocated B | 320,780,752 | 100,877,472 | 320,114,416 | 101,439,648 |
 | Elapsed ms | 443.77 | 381.10 | 435.84 | 388.57 |
 | GC ms | 22.19 | 1.50 | 6.42 | 1.63 |
@@ -400,22 +401,22 @@ Woo now streams common JSON objects into UTF-8 chunks rather than
 building intermediate JSON, SSE and batch strings. Writes of at most
 16,384 characters keep Woo from repeatedly copying a multi-megabyte
 tail on partial writes. A formatter prepares a complete batch before
-delivery. There is **no total byte cap** on a batch or an application
+delivery. There is *no total byte cap* on a batch or an application
 fragment. RSS sampled after the separate slow-reader exercise, before
 reaping, went from 514.6 to 263.4 MiB; these samples are not peaks.
 One early combined run did not provoke a partial write on the already
 warmed probe socket. Use different readers for content and backpressure.
 
-### Restoring filtered rows
+** Restoring filtered rows
 
 The browser adopts detached template nodes instead of cloning each
 new row and scans bulk incoming controls together. No hidden-row cache.
-[Full list](tools/compare/restoration.jsonl) and [50-row page](tools/compare/paging.jsonl),
+[[file:tools/compare/restoration.jsonl][Full list]] and [[file:tools/compare/paging.jsonl][50-row page]],
 1,000 records, ten observations per action. Median time in ms until
 the last browser's post-reconciliation listener, not a paint timestamp:
 
 | Action | Changed rows | JSON B/viewer | 2 viewers | 6 viewers | 24 viewers |
-| --- | ---: | ---: | ---: | ---: | ---: |
+|-----+------+------+------+------+------|
 | Clear filter, full | 500 | 29,308 | 30.75 | 25.95 | 28.05 |
 | Clear filter, page | 25 | 1,381 | 1.75 | 2.05 | 5.25 |
 | Next page | 50 | 2,528 | 1.75 | 2.20 | 7.20 |
@@ -423,21 +424,21 @@ the last browser's post-reconciliation listener, not a paint timestamp:
 
 Full restoration previously measured 30.15, 24.05 and 51.70 ms.
 Only the 24-viewer run improved; these small samples do not establish
-a general latency gain. Paging **changes the work**: a smaller visible
+a general latency gain. Paging *changes the work*: a smaller visible
 set, ascending order rather than descending, and only 25 replacements.
 All 390 operations and 4,160 viewer observations passed, plus contested
 edits and gap recovery. When row 2 remains mounted its draft, focus and
 selection survive. Navigating away deliberately unmounts it. Returning
-creates a fresh input. See [commands](tools/compare/README.md#keyed-collection-exercise).
+creates a fresh input. See [[file:tools/compare/README.org::*Keyed collection exercise][commands]].
 
-### Ten-minute endurance
+** Ten-minute endurance
 
-```bash
+#+begin_src bash
 SERVERS=woo SCOPES=session LEVELS=256 FX_MAX_STREAMS=256 WINDOW=4 \
   WAVES=3 SOAK=600 FX_SLOW_READER=1 tools/benchmark-http
-```
+#+end_src
 
-[Raw run](tools/endurance-http.jsonl): 60 windows, 600.198 seconds,
+[[file:tools/endurance-http.jsonl][Raw run]]: 60 windows, 600.198 seconds,
 20,314,531 verified in-memory actions and 1,564,672 verified deliveries.
 Eight active request clients; 256 SSE streams, nine threads and 286
 descriptors in every window. Delivery p95 ranged from 2.363 to 4.188 ms.
@@ -453,15 +454,15 @@ in 104.88 ms. RSS was 222.0 MiB before reap and 138.3 MiB after reap
 and full GC. Zero sessions, streams and active writers; nine threads
 and 22 descriptors, matching the pre-stream baseline.
 
-## P3.2f: expanded benchmarks
+* P3.2f: expanded benchmarks
 
-### Production board sweep
+** Production board sweep
 
-The [matched sweep](tools/compare/README.md#scaling-sweep) ran the
+The [[file:tools/compare/README.org::*Scaling sweep][matched sweep]] ran the
 uncompressed Fluxion executable against the original htmx, Datastar and
 LiveView fixtures. Same host and toolchain as P3.2e. Each size/viewer
 combination ran twice per application in opposite orders: six warm-ups
-and 48 timed edits per trial. All [96 trials](tools/compare/scale.jsonl)
+and 48 timed edits per trial. All [[file:tools/compare/scale.jsonl][96 trials]]
 passed, with 4,608 measured edits and 50,688 verified viewer observations.
 Every context authored at least two timed edits. The independent model
 checked every label and summary on every edit and every SQLite counter
@@ -472,7 +473,7 @@ edit**. The percentile uses 96 edits, taking the slowest viewer on each.
 It is not a paint timestamp. Bytes include all viewers and both directions.
 
 | Tasks | Viewers | Fluxion | htmx | Datastar | LiveView |
-| ---: | ---: | ---: | ---: | ---: | ---: |
+|------+------+------+------+------+------|
 | 12 | 2 | 1.7 / 1,550 | 2.3 / 1,894 | 2.2 / 1,908 | 1.6 / 657 |
 | 12 | 6 | 1.8 / 2,499 | 3.1 / 3,770 | 2.4 / 3,897 | 1.9 / 1,374 |
 | 12 | 12 | 3.2 / 3,878 | 4.5 / 6,567 | 3.8 / 6,884 | 4.4 / 2,462 |
@@ -493,7 +494,7 @@ largest size htmx measured 73.3 MiB and Datastar 73.7 MiB, against 164.8
 MiB for Fluxion and 224.2 MiB for LiveView. Server CPU/edit in that cell
 was 1.25, 1.15, 0.83 and 26.04 ms respectively (coarse process ticks).
 
-These numbers compare **specific update strategies**. Fluxion shares two
+These numbers compare *specific update strategies*. Fluxion shares two
 public targeted patches across sessions, LiveView renders a comprehension
 per viewer, and both Node fixtures broadcast full HTML. Neither full-board
 transmission nor these latency results are inherent to those libraries.
@@ -501,26 +502,26 @@ The compact path is for fixed labels, not the dynamic keyed workload.
 The browser, driver and server compete on one machine. Two trials per
 configuration, paced edits and a temporary SQLite filesystem do not
 establish a ranking, WAN latency or deployment capacity. Regenerate the
-extended table with `node tools/compare/report.cjs tools/compare/scale.jsonl`.
+extended table with =node tools/compare/report.cjs tools/compare/scale.jsonl=.
 
-### Dynamic collections (Fluxion only)
+** Dynamic collections (Fluxion only)
 
-The [keyed exercise](tools/compare/README.md#keyed-collection-exercise)
+The [[file:tools/compare/README.org::*Keyed collection exercise][keyed exercise]]
 instead uses a computed in-memory projection and one keyed view per
-session. It is **not** a second comparative board. At 12, 100 and 1,000
+session. It is *not* a second comparative board. At 12, 100 and 1,000
 rows with 2, 6 and 24 viewers, discard one cycle then run ten eight-step
-cycles per trial. The [nine trials](tools/compare/collections.jsonl)
+cycles per trial. The [[file:tools/compare/collections.jsonl][nine trials]]
 checked 720 timed operations and 7,680 viewer states. Every step verified
 row order, text, revision, input identity, focus, backwards selection and
 a distinct unsent draft in each browser.
 
 At 1,000 initial rows, median last-viewer time in ms from browser fetch
-to the listener after reconciliation, **not** frame time. Sizes here
+to the listener after reconciliation, *not* frame time. Sizes here
 are median UTF-8 JSON bytes per viewer at 24 viewers, excluding SSE
 framing, HTTP and TCP. Do not compare these sizes with loopback totals.
 
 | Action | Row fragments | JSON B | 2 viewers | 6 viewers | 24 viewers |
-| --- | ---: | ---: | ---: | ---: | ---: |
+|-----+------+------+------+------+------|
 | Append | 1 | 86 | 2.30 | 3.45 | 12.35 |
 | Move last to first | 0 | 35 | 2.10 | 4.05 | 12.15 |
 | Edit one label | 1 | 118 | 1.40 | 1.85 | 5.40 |
@@ -542,12 +543,12 @@ the same row. In the largest cohort the disconnected page missed 23
 writes, filtering and sorting. Its gap snapshot restored the current
 view without losing the draft and the next live edit succeeded. Each
 trial also verified that stopping released the projection subscriptions.
-Run `node tools/compare/report-collections.cjs` for all nine cohorts.
+Run =node tools/compare/report-collections.cjs= for all nine cohorts.
 
-### Paced action load (Fluxion only)
+** Paced action load (Fluxion only)
 
-This [transport probe](tools/scale-http.jsonl) uses the in-memory
-session meter, **not** the SQLite board or Chromium. Default Woo request
+This [[file:tools/scale-http.jsonl][transport probe]] uses the in-memory
+session meter, *not* the SQLite board or Chromium. Default Woo request
 loop, two stream formatters, 256 connected sessions, four Node driver
 threads. Each rate has one four-second window on the same warmed server.
 Each slot targets one session in rotation. Skip a busy session instead
@@ -557,19 +558,19 @@ skipped slot as a success or an HTTP rejection. Check the response and
 counter of every sent action, then verify a broadcast on every stream
 between windows.
 
-```bash
+#+begin_src bash
 SERVERS=woo SCOPES=session LEVELS=256 FX_MAX_STREAMS=256 WINDOW=4 WAVES=3 \
   FX_RATES=1000,5000,10000,20000,30000,40000,60000 SOAK=120 \
   FX_SLOW_READER=1 tools/benchmark-http
-```
+#+end_src
 
-`FX_RATES` is optional, runs at the largest level and requires that
-level to divide evenly across `DRIVERS` (default four). Both p95 columns
+=FX_RATES= is optional, runs at the largest level and requires that
+level to divide evenly across =DRIVERS= (default four). Both p95 columns
 are in ms for completed requests only. Scheduled latency includes driver
 delay. Busy and late are counts for the entire window, not per second.
 
 | Scheduled/s | Completed/s | Busy | Late | Sent p95 | Scheduled p95 |
-| ---: | ---: | ---: | ---: | ---: | ---: |
+|------+------+------+------+------+------|
 | 1,000 | 1,000 | 0 | 0 | 0.441 | 1.401 |
 | 5,000 | 4,998 | 0 | 2 | 0.559 | 1.581 |
 | 10,000 | 9,996 | 0 | 10 | 1.439 | 2.359 |
@@ -585,10 +586,10 @@ about one core. This is a limit of this client/server configuration, not
 a service capacity estimate. The client, scheduling jitter and one
 in-flight request per session all affect it.
 
-### Sustained traffic and slow readers
+** Sustained traffic and slow readers
 
-In the same run, eight active sessions made **3,885,023** checked actions
-over 120.04 seconds while all 256 streams received **313,088** checked
+In the same run, eight active sessions made *3,885,023* checked actions
+over 120.04 seconds while all 256 streams received *313,088* checked
 patch/cursor pairs. This phase has fewer active HTTP clients than the
 rate sweep and uses closed-loop requests. The twelve ten-second windows
 had recipient p95s of 3.031 to 4.477 ms. Full-GC heap rose by 6,912
@@ -601,29 +602,29 @@ still act. An intentionally paused reader recovered from queue overflow
 with a snapshot. On a second stall it surrendered its slot after 15.6 s.
 Both peer broadcasts reached all 255 other clients. The test uses two
 artificial 8 MiB fragments; do not size buffers from the quiet samples
-alone. RSS sampled after disconnect and before reap was **402.6 MiB**
-versus **144.1 MiB** after reap and full GC. These are samples, not a
+alone. RSS sampled after disconnect and before reap was *402.6 MiB*
+versus *144.1 MiB* after reap and full GC. These are samples, not a
 peak or attribution of every page to an individual connection. After
 108.85 ms of drain and the subsequent reap, sessions, streams and writers
 were zero, with nine threads and 22 descriptors as before stream startup.
 
-## Transport scalability
+* Transport scalability
 
-The original [P1.4 measurements](tools/http-baseline.jsonl) below predate
-shared Woo formatters. The [transport windows](tools/transport-baseline.jsonl)
-include `pool-before` (before the encoding change), `pool-single`,
-`pool-multi`, `scale-256` (Hunchentoot admission), slow-reader, endurance
-and proxy runs. Older records without `transport` used direct loopback.
+The original [[file:tools/http-baseline.jsonl][P1.4 measurements]] below predate
+shared Woo formatters. The [[file:tools/transport-baseline.jsonl][transport windows]]
+include =pool-before= (before the encoding change), =pool-single=,
+=pool-multi=, =scale-256= (Hunchentoot admission), slow-reader, endurance
+and proxy runs. Older records without =transport= used direct loopback.
 Use the new transport settings rather than the historical Hunchentoot
 overrides. All figures are individual local trials
 with the same host and dependency versions as P1.4, not production limits.
 
-### Reproduce the transport probes
+** Reproduce the transport probes
 
-Use the [same prerequisites](#reproduce) as the baseline. These options
+Use the [[*Reproduce][same prerequisites]] as the baseline. These options
 apply to the isolated fixture, not the machine's server settings.
 
-```bash
+#+begin_src bash
 # Compare default and parallel request loops, two SSE workers in both cases.
 SERVERS=woo SCOPES=session LEVELS=64,256 WINDOW=4 FX_MAX_STREAMS=256 tools/benchmark-http
 SERVERS=woo SCOPES=session LEVELS=64,256 WINDOW=4 FX_MAX_STREAMS=256 FX_HTTP_WORKERS=4 tools/benchmark-http
@@ -643,16 +644,16 @@ SERVERS=woo SCOPES=session LEVELS=1024 WINDOW=3 WAVES=3 SOAK=300 \
 # Optional Caddy + OpenSSL: verified TLS to a private loopback reverse proxy.
 FX_CADDY=/path/to/caddy SCOPES=session LEVELS=16 WINDOW=2 WAVES=3 \
   FX_MAX_STREAMS=16 SOAK=20 tools/benchmark-http
-```
+#+end_src
 
-When the level equals `FX_MAX_STREAMS`, the driver adds one more session
-after timed phases. It must see a deliberate 503 and `Retry-After` for the
+When the level equals =FX_MAX_STREAMS=, the driver adds one more session
+after timed phases. It must see a deliberate 503 and =Retry-After= for the
 extra stream, then make verified actions and read health while full. This
 expected refusal is distinct from an unexpected 503 in a measured phase.
-Counters are checked after reconnect and drain. `streamWorkers` counts
-shared formatters, `writers` counts legacy per-stream threads (now zero).
+Counters are checked after reconnect and drain. =streamWorkers= counts
+shared formatters, =writers= counts legacy per-stream threads (now zero).
 
-### Woo results
+** Woo results
 
 Session graphs, four-second windows. The parallel configuration uses four
 HTTP loops in addition to the acceptor. Both configurations use two shared
@@ -660,7 +661,7 @@ formatting workers. CPU costs, latency distributions and counts are in the
 recorded windows.
 
 | HTTP loops | Clients | GET/s | Actions/s | Action p99 ms | Deliveries/s | Delivery p99 ms | Server threads with streams |
-|---|---:|---:|---:|---:|---:|---:|---:|
+|---+----+----+----+----+----+----+----|
 | Default | 64 | 108,664 | 37,241 | 4.276 | 112,247 | 1.107 | 9 |
 | Four | 64 | 161,728 | 81,059 | 2.681 | 95,174 | 1.162 | 13 |
 | Default | 256 | 96,099 | 34,136 | 11.444 | 120,427 | 3.889 | 9 |
@@ -678,7 +679,7 @@ avoiding JSON line copies reduced measured allocation per delivery from
 from 21,171 to 20,671 bytes. These are process-wide deltas divided by
 verified counts, not isolated encoder measurements.
 
-### Five minutes at 1,024 streams
+** Five minutes at 1,024 streams
 
 With four Woo HTTP loops, two formatters and eight active action clients,
 all 30 mixed windows held 1,024 streams, 13 total server threads and 1,062
@@ -695,27 +696,27 @@ more actions completed during the admission check. Drain took 121 ms,
 returning to 30 FDs and zero admitted queues. All sessions were then
 reaped. This is neither 1,024 concurrent writers nor a capacity ceiling.
 
-### Isolated Woo adapter at 2,048 streams
+** Isolated Woo adapter at 2,048 streams
 
-After separating the adapters, a [40-second probe](tools/woo-2048.jsonl)
+After separating the adapters, a [[file:tools/woo-2048.jsonl][40-second probe]]
 used stock Woo, not the experimental upstream branch. Run with an FD limit
 high enough for the client and server processes:
 
-```bash
+#+begin_src bash
 SERVERS=woo SCOPES=session LEVELS=2048 WINDOW=3 WAVES=3 SOAK=40 \
   FX_MAX_STREAMS=2048 FX_HTTP_WORKERS=4 tools/benchmark-http
-```
+#+end_src
 
 All four mixed windows held 2,048 streams, 13 server threads and 2,086 FDs.
 Eight active action clients completed 2,000,836 verified actions (49,948/s);
 the cohort received 833,536 verified deliveries (20,808/s). Joining took
-2.14 s. Reconnect waves took 95, 91 and **1,084 ms**. Stream 2,049 got
+2.14 s. Reconnect waves took 95, 91 and *1,084 ms*. Stream 2,049 got
 the expected 503 while 4,450 more actions completed. The server drained
 in 134 ms to 30 FDs, then reaped all sessions. No unexpected errors were
 observed. This short probe tests capacity, not long-term stability or
 the cause of the slow reconnect wave.
 
-### Admission and slow clients
+** Admission and slow clients
 
 The per-app Hunchentoot configuration completed the 256-client probe
 without modifying backend defaults. Its three reconnect waves took 46.6,
@@ -731,7 +732,7 @@ the server to release the slot. Use direct loopback, not a proxy that may
 absorb the whole payload. A host with very large socket buffers may not
 produce a partial write. The queue bounds event counts, not payload bytes.
 
-### TLS and reverse proxy
+** TLS and reverse proxy
 
 Both backends passed with Caddy 2.11.7 and 16 live clients. The driver
 verified the temporary loopback certificate, three recovery waves,
@@ -742,23 +743,23 @@ missing updates were observed. This is a transport check, not a tuned
 proxy comparison: the proxy shares the host, uses HTTP/1.1 upstream with
 a 100 ms keep-alive timeout and is excluded from server CPU measurements.
 
-## Historical P1.4 baseline, 2026-12-18
+* Historical P1.4 baseline, 2026-12-18
 
 Linux 7.3.6, i7-13620H (16 logical CPUs), SBCL 2.6.11, Clack and Woo
 20261129 checkouts, Hunchentoot 1.3.1, usocket 0.9.0, Node 26.15.0.
 Client and server share this machine. Four HTTP driver workers at most,
 one stream reader event loop. Each table entry is one run, not a median
-of repeated runs. See [all recorded windows](tools/http-baseline.jsonl)
-including the failed capacity probe. `trial` labels distinguish configurations.
+of repeated runs. See [[file:tools/http-baseline.jsonl][all recorded windows]]
+including the failed capacity probe. =trial= labels distinguish configurations.
 
-### HTTP and broadcast
+** HTTP and broadcast
 
 Four-second windows. GET and action columns count validated responses/s;
 the last column counts validated recipient deliveries/s in a separate
 broadcast-only window. All columns except shared actions use session graphs.
 
 | Server | Clients | GET/s | Actions/s shared | Actions/s session | Action p50 / p95 / p99 ms | Deliveries/s |
-|---|---:|---:|---:|---:|---:|---:|
+|---+----+----+----+----+----+----|
 | Woo | 1 | 27,786 | 14,836 | 13,608 | 0.051 / 0.183 / 0.258 | 20,124 |
 | Woo | 8 | 103,297 | 37,038 | 35,876 | 0.204 / 0.328 / 0.596 | 62,655 |
 | Woo | 32 | 112,989 | 38,857 | 36,813 | 0.833 / 1.093 / 1.853 | 63,439 |
@@ -775,14 +776,14 @@ action path and did not see the in-process graph benchmark's parallel
 speedup. Keep the shared default. Profile dispatch, encoding and allocations
 before changing graph policy. A busy driver can also limit measured rates.
 
-### Mixed traffic
+** Mixed traffic
 
 Session graphs, 64 streams, eight active action clients, 120 seconds per
 server. Counts exclude warmup and the separate throughput tests. The p99
-range is across twelve windows, **not** an average of percentiles.
+range is across twelve windows, *not* an average of percentiles.
 
 | Metric | Woo | Hunchentoot |
-|---|---:|---:|
+|---+----+----|
 | Actions verified | 4,165,252 | 4,684,991 |
 | Actions/s, total count / elapsed time | 34,704 | 39,030 |
 | Action p99 range, ms | 0.572-0.675 | 0.486-0.589 |
@@ -803,36 +804,36 @@ are deltas, not memory budgets: recycled pages made the corresponding
 Hunchentoot RSS delta slightly negative. Allow for native stacks and buffers.
 The two-minute run does not establish long-term memory stability.
 
-### Two transport limits
+** Two transport limits
 
-1. **Small responses on reused connections.** Before the Linux/SBCL socket
+1. *Small responses on reused connections.* Before the Linux/SBCL socket
    change, Hunchentoot took 41.091 ms median per action at eight clients
-   (195/s). Setting `TCP_NODELAY` on Fluxion's accepted Hunchentoot sockets
+   (195/s). Setting =TCP_NODELAY= on Fluxion's accepted Hunchentoot sockets
    reduced that to 0.162 ms (43,643/s). GET median fell from 41.124 to
    0.090 ms. The pattern is consistent with separate header/body writes
-   interacting with delayed ACKs. `stock` and `nodelay` were five-second
+   interacting with delayed ACKs. =stock= and =nodelay= were five-second
    calibration trials before the final instrumentation pass, not the sweep.
    The option relies on the adapter binding its client socket; recheck on
    upgrades. No global listener or TCP setting changes.
-2. **Burst admission.** With `LEVELS=256 WINDOW=4 SCOPES=session`, Woo
+2. *Burst admission.* With =LEVELS=256 WINDOW=4 SCOPES=session=, Woo
    completed 34,374 actions/s (p99 11.133 ms), held 256 streams and delivered
    64,753 recipient updates/s. Its reconnect waves took 40, 1,055 and 28 ms.
-   Hunchentoot returned HTTP 503 during `/join` and logged thread exhaustion.
+   Hunchentoot returned HTTP 503 during =/join= and logged thread exhaustion.
    This configuration defaults to 100 request threads, 120 accepted
-   connections and a listen backlog of 50. There is **no** 256-client
+   connections and a listen backlog of 50. There is *no* 256-client
    Hunchentoot default throughput result.
 
 In a disposable Hunchentoot process, raising thread/accept limits to
-576/640 (`sized`) allowed the same 256 clients to finish: 25,853 actions/s,
+576/640 (=sized=) allowed the same 256 clients to finish: 25,853 actions/s,
 p99 45.744 ms, 89,172 deliveries/s. Reconnect waves still took 1,443,
 1,878 and 1,843 ms. With those same limits and a listen backlog of 512
-(`backlog`) the waves took 20, 23 and 27 ms. This comparison suggests
+(=backlog=) the waves took 20, 23 and 27 ms. This comparison suggests
 accept queue pressure; it does not establish an optimal backlog. These
 experiments changed no framework capacity defaults. For reproducibility,
 the additional SBCL arguments below apply only to the isolated fixture
 and the specific dependency versions above:
 
-```bash
+#+begin_src bash
 # For "sized", omit the last --eval. Do not install this method in an app.
 SERVERS=hunchentoot SCOPES=session LEVELS=256 WINDOW=4 tools/benchmark-http \
   sbcl --non-interactive --eval '(require :asdf)' \
@@ -840,71 +841,71 @@ SERVERS=hunchentoot SCOPES=session LEVELS=256 WINDOW=4 tools/benchmark-http \
   --eval '(asdf:load-system "fluxion")' \
   --eval '(setf hunchentoot::*default-max-thread-count* 576 hunchentoot::*default-max-accept-count* 640)' \
   --eval '(defmethod hunchentoot::acceptor-listen-backlog :around ((a clack.handler.hunchentoot::clack-acceptor)) 512)'
-```
+#+end_src
 
 The scalability probes above address admission, idle Woo threads and
 slow readers. Repeat on separate hosts with persistence, realistic pages
 and longer runs before setting deployment targets.
 
-## Reproduce
+* Reproduce
 
-Run from the repository root outside `/tmp` on Linux. Use SBCL, the normal
-`fluxion` ASDF dependencies, Bash, bubblewrap, readable `/proc` and Node 22+
+Run from the repository root outside =/tmp= on Linux. Use SBCL, the normal
+=fluxion= ASDF dependencies, Bash, bubblewrap, readable =/proc= and Node 22+
 (built-in modules only). Prepare dependencies locally before entering the
-sandbox. As with `tools/test-browser`, arguments replace the default
-`sbcl --noinform --non-interactive` command. A wrapper must `exec` SBCL and
+sandbox. As with =tools/test-browser=, arguments replace the default
+=sbcl --noinform --non-interactive= command. A wrapper must =exec= SBCL and
 preserve stdin and stdout for fixture control. Leave the host otherwise idle.
 
-```bash
+#+begin_src bash
 # Quick functional check of both transports
 LEVELS=4 WINDOW=1 WAVES=1 SCOPES=session SOAK=2 tools/benchmark-http
 
 # Baseline sweeps, followed by mixed load on the largest isolated cohort
 LEVELS=1,8,32,64 WINDOW=4 SCOPES=shared tools/benchmark-http > shared.jsonl
 LEVELS=1,8,32,64 WINDOW=4 SCOPES=session SOAK=120 tools/benchmark-http > session.jsonl
-```
+#+end_src
 
-`SERVERS` defaults to `woo hunchentoot`, `SCOPES` to `shared session`.
+=SERVERS= defaults to =woo hunchentoot=, =SCOPES= to =shared session=.
 Each pair gets a fresh process and private loopback namespace. Levels run
-in order in that process. Defaults: `LEVELS=1,8,32,64`, `WINDOW=5` seconds
-per measured phase, `WAVES=3` reconnects per level, `DRIVERS=4` HTTP worker
-threads, `SOAK=0` seconds of mixed traffic. Budget one server thread per
+in order in that process. Defaults: =LEVELS=1,8,32,64=, =WINDOW=5= seconds
+per measured phase, =WAVES=3= reconnects per level, =DRIVERS=4= HTTP worker
+threads, =SOAK=0= seconds of mixed traffic. Budget one server thread per
 open stream on both backends, plus HTTP capacity. Start small.
 
-## What counts
+* What counts
 
 | Phase | Work and checks |
-|---|---|
-| `ready` | Spawn through `/health` and initial full GC. Includes compiler/cache setup; exclude from serving rates. |
-| `join` | One new cookie and CSRF token per client. Verify distinct mounted meter IDs. |
-| `get` | Session lookup, render a small HTML fragment from 32 derived values, verify identity, count and checksum. |
-| `action` | JSON POST with CSRF, CLOS action, one transaction, 32 computed leaves, render, encode and parse one patch. Verify every increment and checksum. |
-| `mounted` | Release the HTTP sockets. Estimate retained heap per session against the pre-level full GC; includes any unrelated runtime growth. |
-| `open`, `idle` | One persistent stream per session, through initial snapshot. Compare RSS before and after full GC on each side of opening. Hold the largest cohort for 5.5 seconds across a keepalive. |
-| `broadcast` | Issue a publication over stdin, update and render the board for every session, push over SSE. Each reader checks its own ID, exact next board value and advancing cursor. Wait for all readers before publishing again. |
-| `reconnect` | Disconnect the entire cohort, change every board, reconnect together with prior cursors. Require gap snapshots with the new values and check a subsequent live broadcast. |
-| `sustained` | Up to eight concurrent action clients on the same sessions as the streams. Also target ten broadcasts/s, never overlapping waves. Record windows of up to ten seconds without forcing GC between windows. |
-| `drained` | Close all clients, poll every 100 ms for zero streams and a return to baseline thread/FD counts. Shared workers live until app stop. Backdate fixture sessions, run the reaper, require zero sessions, then full GC. |
+|---+---|
+| =ready= | Spawn through =/health= and initial full GC. Includes compiler/cache setup; exclude from serving rates. |
+| =join= | One new cookie and CSRF token per client. Verify distinct mounted meter IDs. |
+| =get= | Session lookup, render a small HTML fragment from 32 derived values, verify identity, count and checksum. |
+| =action= | JSON POST with CSRF, CLOS action, one transaction, 32 computed leaves, render, encode and parse one patch. Verify every increment and checksum. |
+| =mounted= | Release the HTTP sockets. Estimate retained heap per session against the pre-level full GC; includes any unrelated runtime growth. |
+| =open=, =idle= | One persistent stream per session, through initial snapshot. Compare RSS before and after full GC on each side of opening. Hold the largest cohort for 5.5 seconds across a keepalive. |
+| =broadcast= | Issue a publication over stdin, update and render the board for every session, push over SSE. Each reader checks its own ID, exact next board value and advancing cursor. Wait for all readers before publishing again. |
+| =reconnect= | Disconnect the entire cohort, change every board, reconnect together with prior cursors. Require gap snapshots with the new values and check a subsequent live broadcast. |
+| =sustained= | Up to eight concurrent action clients on the same sessions as the streams. Also target ten broadcasts/s, never overlapping waves. Record windows of up to ten seconds without forcing GC between windows. |
+| =drained= | Close all clients, poll every 100 ms for zero streams and a return to baseline thread/FD counts. Shared workers live until app stop. Backdate fixture sessions, run the reaper, require zero sessions, then full GC. |
 
 HTTP clients reuse a socket with one outstanding request per session.
 Warm each HTTP phase for 500 ms and fan-out for one verified wave.
-Latencies are milliseconds (`p50`, `p95`, `p99`, `max`) from a monotonic
+Latencies are milliseconds (=p50=, =p95=, =p99=, =max=) from a monotonic
 driver clock. HTTP includes parsing and validation. Connection waves use
 one start time for the whole cohort; broadcast latency runs from issuing
-the command through the individual reader's cursor. `deliveries.perSec`
+the command through the individual reader's cursor. =deliveries.perSec=
 counts recipients, not publications. Reported rates include finishing
 in-flight work. Each phase is closed-loop: a slow response delays the next
 request. This can hide queuing under fixed-rate arrivals.
 
-`cpuPct` and `driverPct` use process CPU time, with 100% equal to one logical
-CPU. `allocated` is the SBCL bytes-consed delta, `gcMs` is GC CPU time,
-`heap` is dynamic space in bytes, and `rssKiB`, `threads` and `fds` are
-server process samples from Linux `/proc`, not peaks. Full GC does not
+=cpuPct= and =driverPct= use process CPU time, with 100% equal to one logical
+CPU. =allocated= is the SBCL bytes-consed delta, =gcMs= is GC CPU time,
+=heap= is dynamic space in bytes, and =rssKiB=, =threads= and =fds= are
+server process samples from Linux =/proc=, not peaks. Full GC does not
 guarantee returning pages to the OS. Use larger cohorts to estimate per-user
 costs; a first request or one small cohort can be dominated by lazy startup.
 
 Keep stdout as JSON Lines and stderr for compiler and server diagnostics.
 The driver fails fast on a bad response, missed sequence, broken stream or
-cleanup timeout. Require a zero exit status and `complete` for each pair;
+cleanup timeout. Require a zero exit status and =complete= for each pair;
 an incomplete run is not a zero-error measurement. A failure count of one
 means the first observed failure, not a loss-rate estimate.

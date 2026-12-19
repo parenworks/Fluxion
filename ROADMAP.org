@@ -12,7 +12,7 @@ The [[file:DEVELOPER-EXPERIENCE.org][developer experience plan]] turns these pri
 ** DONE Independent reactive graphs and removal of global lock contention
 Implemented on the integration branch. Shared by default; opt in with
 =:reactive-scope :session=. See [[file:LATTICE.org::*Session graph benchmark][benchmark]] and the blocked-graph regression.
-See the separate [[file:BENCHMARKS.md][HTTP measurements]] before extrapolating to requests.
+See the separate [[file:BENCHMARKS.org][HTTP measurements]] before extrapolating to requests.
 
 ** DONE Explicit effect scheduling and resource disposal
 Implemented on the integration branch. See [[file:LATTICE.org::*Effect delivery][effect delivery]] and the
@@ -26,7 +26,7 @@ queue overflow, expiry and a lost POST response on both servers.
 This is state reconciliation, not durable replay.
 
 ** DONE Concurrent user and sustained-load benchmarking
-[[file:BENCHMARKS.md][Method and results]]: matched HTTP and SSE sweeps, two-minute mixed runs,
+[[file:BENCHMARKS.org][Method and results]]: matched HTTP and SSE sweeps, two-minute mixed runs,
 reconnect waves and a 256-client capacity probe. See the default 503
 result before sizing Hunchentoot.
 
@@ -34,7 +34,7 @@ result before sizing Hunchentoot.
 
 ** DONE Per-app connection limits and SSE admission
 Set worker and accept limits, listen backlog and stream headroom.
-[[file:DEPLOYMENT.md][Deployment guide]] covers health counters and overload behavior.
+[[file:DEPLOYMENT.org][Deployment guide]] covers health counters and overload behavior.
 
 ** DONE Shared Woo formatters and bounded delivery
 One in-flight batch per stream, owner-loop socket writes, partial-write
@@ -45,7 +45,7 @@ Parallel HTTP is opt-in. Default and four-loop measurements show a
 trade-off between action throughput and broadcast delivery.
 
 ** DONE Sustained load, proxy and capacity trials
-[[file:BENCHMARKS.md][Transport results]] include 1,024 Woo streams over five minutes, a
+[[file:BENCHMARKS.org][Transport results]] include 1,024 Woo streams over five minutes, a
 256-client Hunchentoot probe and Caddy HTTPS checks on both backends.
 Repeat with a real application on separate machines before setting SLOs.
 
@@ -56,7 +56,7 @@ Repeat with a real application on separate machines before setting SLOs.
 without libev; core, client and web load without either listener.
 
 ** DONE Probe beyond 1,024 connections
-[[file:BENCHMARKS.md][2,048-stream trial]] with stock Woo. Investigate the slow reconnect wave
+[[file:BENCHMARKS.org][2,048-stream trial]] with stock Woo. Investigate the slow reconnect wave
 before treating these local results as deployment targets.
 
 ** DONE Submit owner-loop dispatch to Woo
@@ -90,52 +90,52 @@ browser acknowledgement are outside the capture boundary.
 [[file:db/outbox.lisp][SQL outbox]] for SQLite and PostgreSQL: ordered streams, leased retries
 and stable keys for idempotent consumers. [[file:tools/test-outbox][Three-process recovery test]]
 covers exit after commit and after a receiver commits before acknowledgement.
-Application events, not browser replay. See [[file:GUIDE.md][the guide]] for scope and limits.
+Application events, not browser replay. See [[file:GUIDE.org][the guide]] for scope and limits.
 
 ** DONE Comparative benchmarks against other web frameworks
-[[file:tools/compare/README.md][Matched task board]] on Fluxion, htmx, Datastar and Phoenix LiveView.
-[[file:BENCHMARKS.md][Browser latency and resource results]] with [[file:tools/compare/baseline.jsonl][raw trials]] for two and six viewers.
+[[file:tools/compare/README.org][Matched task board]] on Fluxion, htmx, Datastar and Phoenix LiveView.
+[[file:BENCHMARKS.org][Browser latency and resource results]] with [[file:tools/compare/baseline.jsonl][raw trials]] for two and six viewers.
 Paced local edits, not saturation, persistent disk or WAN measurements.
 
 ** DONE P3.2a Fine-grained rendering
 [[file:tools/compare/board.lisp][Targeted fixed-row updates]] and a single queue wakeup per batch.
-[[file:BENCHMARKS.md][Matched trials]] reduced six-viewer traffic by 30.4% with unchanged RSS.
+[[file:BENCHMARKS.org][Matched trials]] reduced six-viewer traffic by 30.4% with unchanged RSS.
 Rendering boundaries are explicit, not inferred from application code.
 
 ** DONE P3.2b Reactive keyed collections
-[[file:GUIDE.md][Session-owned keyed rows]] preserve identity, focus and row-local drafts
-through reorder and gap recovery. [[file:BENCHMARKS.md][Payload measurements]] distinguish
+[[file:GUIDE.org][Session-owned keyed rows]] preserve identity, focus and row-local drafts
+through reorder and gap recovery. [[file:BENCHMARKS.org][Payload measurements]] distinguish
 changed rows from structural edits in the default format.
 
 ** DONE P3.2c Patch encoding and network efficiency
-[[file:GUIDE.md][Opt-in compact-v1]] groups patches and the cursor, with single-key edits
+[[file:GUIDE.org][Opt-in compact-v1]] groups patches and the cursor, with single-key edits
 and legacy fallback. [[file:tools/compare/compact.jsonl][Matched browser trials]]: 2,504 bytes/edit at six viewers,
 22.0% less than targeted updates alone. No material RSS reduction.
 
 ** DONE P3.2d Memory and allocation profiling
 [[file:tools/benchmark-memory][Isolated profiles]] separate startup, retained views, allocations and real
 stream churn. Web loads ironclad/core. Ordered row vectors cut allocation
-per viewer for a single-label edit at 1,000 rows by 93.6%. See [[file:BENCHMARKS.md][results]].
+per viewer for a single-label edit at 1,000 rows by 93.6%. See [[file:BENCHMARKS.org][results]].
 
 ** DONE P3.2e Production image footprint
-[[file:tools/benchmark-images][Six configurations]] and [[file:BENCHMARKS.md][six-viewer checks]] favour the uncompressed
+[[file:tools/benchmark-images][Six configurations]] and [[file:BENCHMARKS.org][six-viewer checks]] favour the uncompressed
 executable for this board. Median 50.5 ms ready, 119.7 MiB after 100
 edits, but 123.6 MiB after 1,000. Not a sustained 120 MiB budget.
 
 ** DONE P3.2f Expanded comparative benchmarks
 [[file:tools/benchmark-scale][Production board sweep]]: 96 trials through 1,000 tasks and 24 viewers.
 [[file:tools/benchmark-collections][Dynamic collections]]: 720 operations plus concurrent writers and gap
-recovery. [[file:BENCHMARKS.md][Separate transport load]]: seven rates, 120 seconds of sustained
+recovery. [[file:BENCHMARKS.org][Separate transport load]]: seven rates, 120 seconds of sustained
 traffic, 256 streams, slow readers and cleanup. Bulk row restoration
 and transient memory under backpressure merit further investigation.
 
 ** DONE P3.3 Developer tooling, examples and release packaging
-[[file:starter/README.md][Copyable starter and SQLite board]], [[file:tools/package-source][source archives]] and
+[[file:starter/README.org][Copyable starter and SQLite board]], [[file:tools/package-source][source archives]] and
 [[file:tools/test-distribution][offline installation and recovery exercise]]. Check the Strata companion
 change and the [[file:ARCHITECTURE.org][compatibility gates]] before any public release.
 
 ** DONE P3.2g Targeted performance follow-up
-[[file:BENCHMARKS.md][Fragment, paging and ten-minute endurance measurements]]. Woo writes
+[[file:BENCHMARKS.org][Fragment, paging and ten-minute endurance measurements]]. Woo writes
 bounded UTF-8 chunks; batches and application fragments still need sizing.
-[[file:GUIDE.md][Collection pages]] bound visible rows. Defer scroll virtualisation until
+[[file:GUIDE.org][Collection pages]] bound visible rows. Defer scroll virtualisation until
 an application requires continuous navigation and an explicit draft policy.

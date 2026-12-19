@@ -1,16 +1,16 @@
-# Fluxion Developer Guide
+#+title: Fluxion Developer Guide
+#+options: toc:2 num:nil ^:{}
 
 Practical patterns, deployment advice, and architecture notes for building applications with Fluxion.
 
-For API reference, see [API.md](API.md). For a quick overview, see [README.md](README.md).
+For API reference, see [[file:API.org][API.org]]. For a quick overview, see [[file:README.org][README.org]].
 
----
 
-## Project Structure
+* Project Structure
 
 A typical Fluxion application:
 
-```text
+#+begin_example
 my-app/
 ├── my-app.asd          ; ASDF system definition
 ├── src/
@@ -24,30 +24,29 @@ my-app/
 │   └── fluxion.js      ; auto-generated client runtime
 └── tests/
     └── ...
-```
+#+end_example
 
-The `static/fluxion.js` file is compiled from Parenscript by calling `(fluxion.client:build-client)`. Commit it to your repo so deployment doesn't require a Parenscript toolchain.
+The =static/fluxion.js= file is compiled from Parenscript by calling =(fluxion.client:build-client)=. Commit it to your repo so deployment doesn't require a Parenscript toolchain.
 
----
 
-## Component Patterns
+* Component Patterns
 
-### Basic Component
+** Basic Component
 
-```lisp
+#+begin_src lisp
 (fluxion.components:defcomponent greeting
   :id "greeting"
   :slots ((name :initarg :name :accessor greeting-name))
   :render (spinneret:with-html-string
             (:div :id (component-id self)
               (:h1 (format nil "Hello, ~A!" (greeting-name self))))))
-```
+#+end_src
 
-### Cell-Backed Component (Reactive)
+** Cell-Backed Component (Reactive)
 
 Cell-backed slots automatically trigger patches when their values change. No manual dirty-tracking needed.
 
-```lisp
+#+begin_src lisp
 (fluxion.components:defcomponent counter
   :id "counter"
   :slots ((count :cell t :initform 0 :accessor counter-count))
@@ -59,33 +58,33 @@ Cell-backed slots automatically trigger patches when their values change. No man
 (fluxion.components:defaction counter :increment (c)
   (incf (counter-count c))
   '())  ; empty list = let the cell watcher handle the patch
-```
+#+end_src
 
-### Multi-Cell Consistency
+** Multi-Cell Consistency
 
-Use `with-transaction` to batch related writes. Read derived values after
+Use =with-transaction= to batch related writes. Read derived values after
 the outer transaction returns, not between the writes. Transactions are
 not a rollback mechanism.
 
-```lisp
+#+begin_src lisp
 (fluxion.cells:with-transaction
   (setf (cell-a-value comp) new-a)
   (setf (cell-b-value comp) new-b))
 ;; Both values are now visible in one component patch.
-```
+#+end_src
 
 Computed cells settle before ordinary observers. Multiple writes to one
 cell produce one notification with its final and original values, unless
 they compare equal. A watcher that writes another value starts a feedback
 round. Prefer a pure computed cell for derived values and keep renders
-read-only. Use the [diamond example](README.md#transactions-glitch-free-propagation)
+read-only. Use the [[file:README.org::*Transactions (glitch-free propagation)][diamond example]]
 to check when a transaction is needed.
 
-### Computed Cells
+** Computed Cells
 
 Computed cells derive their value from other cells and recompute automatically.
 
-```lisp
+#+begin_src lisp
 (let* ((first-name (fluxion.cells:make-cell "John" :name "first"))
        (last-name  (fluxion.cells:make-cell "Doe"  :name "last"))
        (full-name  (fluxion.cells:make-computed
@@ -96,63 +95,61 @@ Computed cells derive their value from other cells and recompute automatically.
                     :name "full")))
   ;; Changing first-name automatically recomputes full-name.
   (setf (fluxion.cells:cell-value first-name) "Jane"))
-```
+#+end_src
 
----
 
-## Client Behaviour Attributes
+* Client Behaviour Attributes
 
-### Debouncing Input Events
+** Debouncing Input Events
 
-For live-as-you-type inputs (sliders, text fields), use `data-debounce` to throttle the frequency of POST requests. The value is in milliseconds:
+For live-as-you-type inputs (sliders, text fields), use =data-debounce= to throttle the frequency of POST requests. The value is in milliseconds:
 
-```lisp
+#+begin_src lisp
 (:input :type "range"
         :data-on-input "/action/picker/set-red"
         :data-debounce "16")  ; ~60fps
-```
+#+end_src
 
 Lower values feel more responsive but generate more server traffic. Good defaults:
 
-- **5-16ms** for sliders (near-realtime feedback)
-- **150-300ms** for text search/autocomplete
-- **No debounce** for discrete events (click, submit, keydown with data-key)
+- *5-16ms* for sliders (near-realtime feedback)
+- *150-300ms* for text search/autocomplete
+- *No debounce* for discrete events (click, submit, keydown with data-key)
 
-### Disabling During Request
+** Disabling During Request
 
 Prevent double-clicks by disabling the element while the POST is in flight:
 
-```lisp
+#+begin_src lisp
 (:button :data-on-click "/action/order/submit"
          :data-disable-during-request t
          "Place Order")
-```
+#+end_src
 
-The button is disabled immediately on click, then re-enabled when the server responds. Works with any `data-on-click` element.
+The button is disabled immediately on click, then re-enabled when the server responds. Works with any =data-on-click= element.
 
----
 
-## Component Lifecycle
+* Component Lifecycle
 
 Components can implement lifecycle callbacks to hook into session creation, SSE connection, and session destruction.
 
-### Initialisation on mount
+** Initialisation on mount
 
-Use `component-mounted` to set initial state based on session context:
+Use =component-mounted= to set initial state based on session context:
 
-```lisp
+#+begin_src lisp
 (defmethod fluxion.components:component-mounted ((d dashboard) session)
   (let ((user (fluxion.server:session-user session)))
     (setf (dashboard-greeting d)
           (format nil "Welcome back, ~A" user))))
-```
+#+end_src
 
-### Resource cleanup on unmount
+** Resource cleanup on unmount
 
 Register cleanup when acquiring a resource. The component owns this
 subscription and the application-provided timer cancellation function:
 
-```lisp
+#+begin_src lisp
 (defmethod fx:component-mounted ((view worker-view) session)
   (let ((timer (start-poller view)))
     (fx:on-dispose view (lambda () (cancel-poller timer))))
@@ -160,43 +157,43 @@ subscription and the application-provided timer cancellation function:
                   (lambda (status)
                     (fx:push-event session (status-event status)))
                   :owner view))
-```
+#+end_src
 
-`start-poller`, `cancel-poller`, `status-cell` and `status-event` are
+=start-poller=, =cancel-poller=, =status-cell= and =status-event= are
 application functions. Stop and join background workers cooperatively;
 Fluxion does not kill threads or infer cancellation from a variable name.
-The [counter clock](examples/counter.lisp) is a runnable example with
+The [[file:examples/counter.lisp][counter clock]] is a runnable example with
 one app-wide ticker instead of a thread per session.
 
-- `make-effect` returns a handle. Call `(fx:dispose handle)` to unsubscribe
-  early. `watch` also accepts `:owner`; `connect` defaults to its component.
-  Use `on-dispose` for other resources such as `remove-propagator`.
-- On expiry, failed mount or `stop`, the session stops accepting streams.
-  Fluxion calls `component-unmounted` for factory components, then disposes
+- =make-effect= returns a handle. Call =(fx:dispose handle)= to unsubscribe
+  early. =watch= also accepts =:owner=; =connect= defaults to its component.
+  Use =on-dispose= for other resources such as =remove-propagator=.
+- On expiry, failed mount or =stop=, the session stops accepting streams.
+  Fluxion calls =component-unmounted= for factory components, then disposes
   those components and attached descendants outside the registry lock.
   A factory that fails before returning must unwind its own allocations.
-- `remove-child` only detaches. If the child is not a reusable session
+- =remove-child= only detaches. If the child is not a reusable session
   component, explicitly dispose resources that are permanently discarded.
-  Global components registered with `register-component` remain caller-owned.
-- A standalone `make-resource-scope` follows the same cleanup rules.
+  Global components registered with =register-component= remain caller-owned.
+- A standalone =make-resource-scope= follows the same cleanup rules.
   Disposal is idempotent. Callbacks run newest first, outside the scope
   lock. Late registrations run immediately. All cleanups are attempted
   before the first error is re-signalled; session teardown logs errors and
   continues. Avoid waiting for workers or disposing foreign subscriptions
   while holding a graph lock.
 
-### Choosing a notification phase
+** Choosing a notification phase
 
-Use a computed cell for a pure derived value. Use `watch` for synchronous
-feedback under the graph lock. Use `make-effect` for a final notification.
+Use a computed cell for a pure derived value. Use =watch= for synchronous
+feedback under the graph lock. Use =make-effect= for a final notification.
 Its nonempty input list must share a graph. There is no initial call.
 Each argument is the final value of the corresponding input. Notification
 is suppressed when all inputs return to their original values.
 
 Effects run on the writing thread after the outer graph lock is released.
 A slow callback can delay that thread, including a Woo request handler.
-To hand off work, supply `:scheduler` with a function accepting a
-zero-argument job. For example, `:scheduler (lambda (job) (enqueue jobs job))`
+To hand off work, supply =:scheduler= with a function accepting a
+zero-argument job. For example, =:scheduler (lambda (job) (enqueue jobs job))=
 uses an application queue. Execute each job once outside locks. The queue
 owns ordering, error handling, capacity limits and removal of stale jobs.
 A job whose owner was disposed before execution skips its callback.
@@ -205,44 +202,43 @@ Disposal cannot interrupt a callback already in progress.
 Concurrent writers may run effects concurrently. Use the captured arguments
 rather than reading cells again for the same snapshot. Pass immutable data:
 Fluxion does not deep-copy values. A Lattice effect is not a database
-commit notification or guaranteed delivery. Use `fluxion.db:after-commit`
+commit notification or guaranteed delivery. Use =fluxion.db:after-commit=
 to publish a committed snapshot, then let effects react to that publication.
 
-### Pushing state on SSE connect
+** Pushing state on SSE connect
 
-Use `component-connected` to push the current state when the browser establishes the EventSource connection. This fires on initial connection and on every reconnect:
+Use =component-connected= to push the current state when the browser establishes the EventSource connection. This fires on initial connection and on every reconnect:
 
-```lisp
+#+begin_src lisp
 (defmethod fluxion.components:component-connected ((f feed) session)
   (fluxion.server:push-component-patch session f))
-```
+#+end_src
 
 This hook is useful for connection-specific initialization. For automatic
-repair after a dropped update, use [recovery roots](#recovery-and-drafts)
+repair after a dropped update, use [[*Recovery and drafts][recovery roots]]
 instead of also pushing the same content here.
 
----
 
-## Component Composition
+* Component Composition
 
-### Parent-child nesting
+** Parent-child nesting
 
-Components can form trees. Use `add-child` to establish the relationship:
+Components can form trees. Use =add-child= to establish the relationship:
 
-```lisp
+#+begin_src lisp
 (defmethod fluxion.components:component-mounted ((shell app-shell) session)
   (let ((dashboard (fluxion.server:session-component session "dashboard")))
     (setf (shell-content shell) dashboard)
     (fluxion.components:add-child shell dashboard)))
-```
+#+end_src
 
-The child's `component-parent` and `component-session` are set automatically. If the child was previously parented elsewhere, `add-child` moves it.
+The child's =component-parent= and =component-session= are set automatically. If the child was previously parented elsewhere, =add-child= moves it.
 
-### Dynamic page switching
+** Dynamic page switching
 
 Swap children at runtime in an action handler:
 
-```lisp
+#+begin_src lisp
 (fluxion.components:defaction app-shell :navigate (c params)
   (let* ((page-name (cdr (assoc :page params)))
          (session (fluxion.components:component-session c))
@@ -252,69 +248,69 @@ Swap children at runtime in an action handler:
     (setf (shell-content c) new-page)
     (fluxion.components:add-child c new-page))
   nil)
-```
+#+end_src
 
-### Session access from any component
+** Session access from any component
 
-Every component has a `component-session` back-pointer, eliminating the need to scan all sessions:
+Every component has a =component-session= back-pointer, eliminating the need to scan all sessions:
 
-```lisp
+#+begin_src lisp
 (defun current-user (component)
   (fluxion.server:session-user
    (fluxion.components:component-session component)))
-```
+#+end_src
 
-### Finding descendants
+** Finding descendants
 
 Search a component tree by ID:
 
-```lisp
+#+begin_src lisp
 (fluxion.components:find-child shell "settings-panel")
-```
+#+end_src
 
-### Child-only patching
+** Child-only patching
 
 When only a child changes, patch it independently without re-rendering the parent:
 
-```lisp
+#+begin_src lisp
 (fluxion.server:push-component-patch session child-component)
-```
+#+end_src
 
 This sends a patch targeting only the child's DOM selector, leaving the rest of the page untouched.
 
-### Updating several small regions
+** Updating several small regions
 
 For read-only labels with stable IDs, send the new contents instead of
 rendering the entire parent. Derive both fragments from the same committed
 snapshot. Send the revision label last so it never announces a missing row.
 
-```lisp
+#+begin_src lisp
 (fx:push-events session
   (list (fx:make-patch-event "#task-3" "Task 3: done" :mode "inner")
         (fx:make-patch-event "#summary" "Revision 1: 11 open" :mode "inner")))
-```
+#+end_src
 
-`push-events` wakes the stream reader once for the list. It does not make
+=push-events= wakes the stream reader once for the list. It does not make
 the DOM updates atomic. Use a single parent patch if the browser must
-never show an intermediate state. `inner` replaces child nodes and parses
+never show an intermediate state. =inner= replaces child nodes and parses
 HTML: escape user content and prefer morphing for editable controls.
 For smaller messages without changing the application events, see
-[compact patch streams](#compact-patch-streams).
+[[*Compact patch streams][compact patch streams]].
 
 Keep a full render of an authorised recovery root, including the target
 IDs, for initial load, reconnect and overflow. Only reuse a batch across
 sessions when all recipients may see exactly the same content. The
-[task board](tools/compare/board.lisp) shows this for fixed public rows.
+[[file:tools/compare/board.lisp][task board]] shows this for fixed public rows.
 
-### Reactive keyed collections
+** Reactive keyed collections
 
-Use `fx:make-keyed-collection` when rows can move, appear or disappear.
-Register a fresh component per session and include its `fx:render` output
-in the initial page. Rebuild and deploy `fluxion.js` with
-`(fluxion.client:build-client)` before enabling this component. Older
-clients do not understand `fluxion-keyed` events.
+Use =fx:make-keyed-collection= when rows can move, appear or disappear.
+Register a fresh component per session and include its =fx:render= output
+in the initial page. Rebuild and deploy =fluxion.js= with
+=(fluxion.client:build-client)= before enabling this component. Older
+clients do not understand =fluxion-keyed= events.
 
-```lisp
+#+begin_src lisp
 (defun task-label (item)
   (spinneret:with-html-string
     (:span (second item))
@@ -337,18 +333,18 @@ clients do not understand `fluxion-keyed` events.
   (setf (fx:cell-value (fx:collection-source list-view))
         '((19 "Release") (12 "Review") (23 "Deploy")))
   nil) ; The collection already publishes via SSE.
-```
+#+end_src
 
-`:selector "#tasks"` is equivalent to `:id "tasks"`. Use a simple ID
+=:selector "#tasks"= is equivalent to =:id "tasks"=. Use a simple ID
 starting with an ASCII letter or underscore, then letters, digits,
-underscores or hyphens. `:ul` (default) and `:ol` wrap each row in `li`;
-`:div` uses `div` rows. Return the row's **inner** HTML. Fluxion inserts
-it as trusted markup, so escape all user values as in `task-label`.
+underscores or hyphens. =:ul= (default) and =:ol= wrap each row in =li=;
+=:div= uses =div= rows. Return the row's *inner* HTML. Fluxion inserts
+it as trusted markup, so escape all user values as in =task-label=.
 
 Use immutable sequences and replace changed items. The key function must
-return a nonempty string or integer unique within the list. `12` and
-`"12"` name the same row. Never use a position or recycle an identity for
-a different record. Renderers must be pure functions of the item: `equal`
+return a nonempty string or integer unique within the list. =12= and
+="12"= name the same row. Never use a position or recycle an identity for
+a different record. Renderers must be pure functions of the item: =equal=
 items reuse cached HTML. Include other display dependencies in the item,
 for example via a computed source. An invalid key or failed renderer
 signals an error without publishing a partial list. It does not roll back
@@ -357,7 +353,7 @@ the source cell. Correct the source to resume from the last good view.
 The mounted component owns its subscription, not the source. Use a
 session-specific source for private data. The recovery predicate controls
 snapshots only, not live updates. Authorise the data before it enters the
-source. `:recover t` above is for public example rows.
+source. =:recover t= above is for public example rows.
 
 Draft names are local to each keyed row. Use unique names within a row
 and keep the field structure stable. Moving a row retains its DOM node;
@@ -366,18 +362,18 @@ row key or replacing the collection root is not draft persistence.
 Each session retains its own rendered rows, even when the input cell is
 shared. An edit with no reordering reuses unchanged rows but still scans
 the sequence. For large feeds, page or filter the source before rendering.
-See the [payload measurements](BENCHMARKS.md#p32b-keyed-collection-payloads)
-and [memory profile](BENCHMARKS.md#p32d-memory-and-allocation).
+See the [[file:BENCHMARKS.org::*P3.2b: keyed collection payloads][payload measurements]]
+and [[file:BENCHMARKS.org::*P3.2d: memory and allocation][memory profile]].
 
-### Bounded pages
+** Bounded pages
 
-For an already ordered collection, filter **before** applying the offset.
-`collection-page` returns a fresh list and a second value indicating
+For an already ordered collection, filter *before* applying the offset.
+=collection-page= returns a fresh list and a second value indicating
 whether another match exists. It stops at that extra match. A computed
 cell uses the first value, so an off-page edit that leaves the page
 unchanged need not publish a patch.
 
-```lisp
+#+begin_src lisp
 (let* ((items (fx:make-cell '((1 "one") (2 "two") (3 "three") (4 "four"))))
        (offset (fx:make-cell 0))
        (even-only (fx:make-cell nil))
@@ -392,30 +388,29 @@ unchanged need not publish a patch.
     (setf (fx:cell-value offset) 0
           (fx:cell-value even-only) t))
   (fx:cell-value page))                    ; ((2 "two") (4 "four"))
-```
+#+end_src
 
-Pass `page` as the keyed collection's `:source`. Keep a viewer's paging
+Pass =page= as the keyed collection's =:source=. Keep a viewer's paging
 state and input snapshot in the same session graph. A shared page is
 appropriate only when all viewers should navigate together. Set the
 limit on the server and validate offsets. A past-end offset yields NIL;
 reset or step back when a deletion empties the final page. Keep a draft
 editor outside the list if it must survive navigation away from its row.
 
-This bounds **output**, not input storage, sorting or scan cost. A sparse
+This bounds *output*, not input storage, sorting or scan cost. A sparse
 filter may inspect every row. For large database queries, restrict access
 and filter in the query, order by a stable key with a unique tie-breaker
 and fetch one extra row for lookahead. Prefer a key cursor over deep
 offsets when records can move between requests.
 
----
 
-## Server Push Patterns
+* Server Push Patterns
 
-### Broadcasting to All Sessions
+** Broadcasting to All Sessions
 
 Push updates to every connected browser (e.g. a live dashboard):
 
-```lisp
+#+begin_src lisp
 (defun broadcast-update (app html)
   "Push an HTML patch to all connected sessions."
   (let ((event (fluxion.events:make-patch-event "#live-data" html)))
@@ -423,13 +418,13 @@ Push updates to every connected browser (e.g. a live dashboard):
                (declare (ignore sid))
                (fluxion.server:push-event session event))
              (fluxion.server:app-sessions app))))
-```
+#+end_src
 
-### Background Threads Pushing Updates
+** Background Threads Pushing Updates
 
 A monitor thread that pushes data periodically:
 
-```lisp
+#+begin_src lisp
 (defun start-monitor (app interval-seconds)
   (bt:make-thread
    (lambda ()
@@ -438,25 +433,24 @@ A monitor thread that pushes data periodically:
        (let ((html (render-current-metrics)))
          (broadcast-update app html))))
    :name "monitor"))
-```
+#+end_src
 
-### Redirects and Scripts
+** Redirects and Scripts
 
-```lisp
+#+begin_src lisp
 ;; Redirect the browser after an action
 (fluxion.events:make-redirect-event "/dashboard")
 
 ;; Execute arbitrary JS on the client
 (fluxion.events:make-script-event "alert('Done!')")
-```
+#+end_src
 
----
 
-## Routing
+* Routing
 
 Use the router for multi-page applications:
 
-```lisp
+#+begin_src lisp
 (let ((r (fluxion.server:make-router)))
   ;; Public pages
   (fluxion.server:defroute r :get "/" (app session env &key params)
@@ -485,58 +479,57 @@ Use the router for multi-page applications:
 
   ;; Start with router
   (fluxion.server:start app (fluxion.server:router-handler r)))
-```
+#+end_src
 
----
 
-## Server Backend
+* Server Backend
 
-Fluxion uses [Clack](https://github.com/fukamachi/clack). The two backends
+Fluxion uses [[https://github.com/fukamachi/clack][Clack]]. The two backends
 tested here are Woo and Hunchentoot. Select at build time, for example:
 
-```lisp
+#+begin_src lisp
 (defsystem "my-app"
   :depends-on ("fluxion/hunchentoot" "fluxion/client"))
-```
+#+end_src
 
-Replace `fluxion/hunchentoot` with `fluxion` for Woo. Declare both if
+Replace =fluxion/hunchentoot= with =fluxion= for Woo. Declare both if
 the application needs to switch between them without access to ASDF
-sources. For compatibility, `start` will try to load a missing built-in
+sources. For compatibility, =start= will try to load a missing built-in
 adapter via ASDF; this requires installed dependencies. It never silently
 substitutes a different server. The constructor chooses Woo if both are
 loaded, and Hunchentoot if it is the only loaded adapter.
 
-For component libraries use `fluxion/core`. For a custom listener use
-`fluxion/web` and the [transport protocol](ARCHITECTURE.org). Neither
+For component libraries use =fluxion/core=. For a custom listener use
+=fluxion/web= and the [[file:ARCHITECTURE.org][transport protocol]]. Neither
 loads a concrete server. Other Clack handlers need their streaming
 behaviour checked before use.
 
-### Woo (Default)
+** Woo (Default)
 
-```lisp
+#+begin_src lisp
 (fluxion.server:make-fluxion-app)  ; Woo is the default
-```
+#+end_src
 
 - libev event loop (async I/O)
 - A shared pool prepares SSE batches. Idle streams cost no dedicated threads.
 - Writes stay on the socket's owner loop; a stalled write pauses that stream, not the pool.
-- Requires `libev-dev` system package
+- Requires =libev-dev= system package
 - The default for both development and production
 
-### Hunchentoot (Alternative)
+** Hunchentoot (Alternative)
 
-```lisp
+#+begin_src lisp
 (fluxion.server:make-fluxion-app :server :hunchentoot)
-```
+#+end_src
 
 - Thread-per-connection model
 - Excellent error messages and debug mode
 - An SSE stream occupies its request thread until the writer exits
 - Useful if you want Hunchentoot's interactive debugger during development
 
-**Install libev (Woo only):**
+*Install libev (Woo only):*
 
-```bash
+#+begin_src bash
 # Debian/Ubuntu
 sudo apt install libev-dev
 
@@ -545,83 +538,82 @@ brew install libev
 
 # Arch
 sudo pacman -S libev
-```
+#+end_src
 
-**Install Woo:**
+*Install Woo:*
 
-```lisp
+#+begin_src lisp
 (ql:quickload "fluxion/woo")
-```
+#+end_src
 
 For an app and page handler you have already defined, choose one of these
-calls. The `:server` argument overrides the app setting at startup:
+calls. The =:server= argument overrides the app setting at startup:
 
-```lisp
+#+begin_src lisp
 ;; Use the app's configured backend (Woo unless overridden)
 (fluxion.server:start app handler)
 
 ;; Override to Hunchentoot for debugging
 (fluxion.server:start app handler :server :hunchentoot)
-```
+#+end_src
 
-### Choosing a Backend
+** Choosing a Backend
 
 Use Woo for many persistent connections or Hunchentoot for its request-thread
 model and interactive debugger. For example, to bound live streams on Woo
 and run four request loops alongside two shared SSE formatting workers:
 
-```lisp
+#+begin_src lisp
 (fx:make-fluxion-app :server :woo :reactive-scope :session
                      :max-streams 256 :woo-http-workers 4 :woo-stream-workers 2)
-```
+#+end_src
 
-`:max-streams` limits **streams**, not logins or stored sessions. Leave
-`:woo-http-workers` unset for the backend default. Before enabling parallel
+=:max-streams= limits *streams*, not logins or stored sessions. Leave
+=:woo-http-workers= unset for the backend default. Before enabling parallel
 request loops, check that shared mutable application state and database
 connections can handle simultaneous requests, including two from one session.
 Graph isolation is not a request mutex. Keep renders and recovery predicates
 short: they share the formatting pool, as does stream persistence.
 
-Measure with live clients and a proxy. See [connection capacity](DEPLOYMENT.md#connection-capacity)
-for Hunchentoot worker headroom and [the benchmark](BENCHMARKS.md) for
+Measure with live clients and a proxy. See [[file:DEPLOYMENT.org::*Connection Capacity][connection capacity]]
+for Hunchentoot worker headroom and [[file:BENCHMARKS.org][the benchmark]] for
 overload and slow-reader probes.
 
----
 
-## Deployment
+* Deployment
 
-### Standalone
+** Standalone
 
-```lisp
+#+begin_src lisp
 ;; production.lisp
 (ql:quickload "my-app")
 (my-app:start :port 8080 :server :woo)
 
 ;; Keep the process alive
 (loop (sleep 3600))
-```
+#+end_src
 
-```bash
+#+begin_src bash
 sbcl --load production.lisp
-```
+#+end_src
 
-### Behind Caddy (Recommended)
+** Behind Caddy (Recommended)
 
 Caddy handles TLS, HTTP/2, and automatic certificates. Minimal config:
 
-```text
+#+begin_example
 myapp.example.com {
     reverse_proxy localhost:8080
 }
-```
+#+end_example
 
 Caddy does not buffer responses by default, so SSE works out of the box. No special configuration needed.
 
-### Behind nginx
+** Behind nginx
 
-nginx buffers responses by default. Fluxion sends `X-Accel-Buffering: no` on SSE responses, which tells nginx to stream them through. If you're using a custom nginx config, ensure:
+nginx buffers responses by default. Fluxion sends =X-Accel-Buffering: no= on SSE responses, which tells nginx to stream them through. If you're using a custom nginx config, ensure:
 
-```nginx
+#+begin_src nginx
 server {
     listen 443 ssl;
     server_name myapp.example.com;
@@ -637,15 +629,15 @@ server {
         proxy_read_timeout 86400s;
     }
 }
-```
+#+end_src
 
-The `proxy_read_timeout` is important — SSE connections are long-lived. The default 60s timeout will kill them.
+The =proxy_read_timeout= is important — SSE connections are long-lived. The default 60s timeout will kill them.
 
-### Building a Binary
+** Building a Binary
 
 For containerised deployments, build a standalone SBCL image:
 
-```lisp
+#+begin_src lisp
 (ql:quickload "my-app")
 (sb-ext:save-lisp-and-die "my-app"
   :toplevel (lambda ()
@@ -653,77 +645,76 @@ For containerised deployments, build a standalone SBCL image:
               (loop (sleep 3600)))
   :executable t
   :compression t)
-```
+#+end_src
 
 This produces a single binary with no runtime dependencies (except libev if using Woo).
 
----
 
-## SSE Connection Lifecycle
+* SSE Connection Lifecycle
 
 Understanding the SSE connection flow:
 
 1. Browser loads the page (GET request creates a session)
-2. Client runtime opens `EventSource` to `/sse?sync=1&since=` with the session cookie
-3. Server installs the new queue, closes the previous one and calls `component-connected`
-4. Client applies a `fluxion-sync` frame containing authorized recovery roots
-5. By default the server pushes normal events and sends a `fluxion-cursor` after each batch
+2. Client runtime opens =EventSource= to =/sse?sync=1&since== with the session cookie
+3. Server installs the new queue, closes the previous one and calls =component-connected=
+4. Client applies a =fluxion-sync= frame containing authorized recovery roots
+5. By default the server pushes normal events and sends a =fluxion-cursor= after each batch
 6. On disconnect, the client reconnects with its last processed cursor and exponential backoff
 
-**Backoff schedule:** 1s → 2s → 4s → 8s → 16s → 30s (cap). Jitter prevents multiple tabs from reconnecting simultaneously. After 50 failed attempts, a manual reconnect button appears.
+*Backoff schedule:* 1s → 2s → 4s → 8s → 16s → 30s (cap). Jitter prevents multiple tabs from reconnecting simultaneously. After 50 failed attempts, a manual reconnect button appears.
 
-**Server keepalive:** An idle stream sends an SSE comment (`: keepalive`) after at most five seconds of queue wait, or sooner for short session TTLs.
+*Server keepalive:* An idle stream sends an SSE comment (=: keepalive=) after at most five seconds of queue wait, or sooner for short session TTLs.
 
-**Session expiry:** Requests and active SSE streams refresh the session. An idle tab with a working stream can keep a session alive. After disconnect, normal expiry and reaping apply.
+*Session expiry:* Requests and active SSE streams refresh the session. An idle tab with a working stream can keep a session alive. After disconnect, normal expiry and reaping apply.
 
-### Compact patch streams
+** Compact patch streams
 
 For a page with frequent patches, rebuild the client with
-`(fluxion.client:build-client)` and opt in using the page head:
+=(fluxion.client:build-client)= and opt in using the page head:
 
-```lisp
+#+begin_src lisp
 (fx:render-page :title "Tasks" :body-html board-html
                 :csrf-token (fx:session-csrf-token session)
                 :head-html "<meta name=\"fluxion-stream\" content=\"compact-v1\">")
-```
+#+end_src
 
-The browser adds `compact=1` to its sync request. A compatible server can
-send several patches and their final cursor as one `fluxion-batch` event.
-The same `push-events`, `push-component-patch` and collection APIs work in
+The browser adds =compact=1= to its sync request. A compatible server can
+send several patches and their final cursor as one =fluxion-batch= event.
+The same =push-events=, =push-component-patch= and collection APIs work in
 both formats. Single keyed moves, insertions and deletions can send a key
 and destination instead of the complete order. The full order remains
 available for more complex changes.
 
 Keep the default if your application listens directly for individual
-`fluxion-patch`, `fluxion-keyed` or `fluxion-cursor` events. A compact
+=fluxion-patch=, =fluxion-keyed= or =fluxion-cursor= events. A compact
 stream can still contain regular events. A custom event, application
 event ID or retry field makes the whole queued group use regular framing.
 Initial renders, recovery snapshots, POST responses and unsynchronised
-`/sse` clients are unchanged. The page setting does not enable replay,
+=/sse= clients are unchanged. The page setting does not enable replay,
 atomic DOM changes or browser acknowledgements.
 
 An older runtime ignores the meta tag and an older server ignores the
 query option. Both must already support any component you use, including
-keyed collections. See the [wire format](ARCHITECTURE.org) and
-[measured costs](BENCHMARKS.md#p32c-compact-patch-streams).
+keyed collections. See the [[file:ARCHITECTURE.org][wire format]] and
+[[file:BENCHMARKS.org::*P3.2c: compact patch streams][measured costs]].
 
-### Recovery and drafts
+** Recovery and drafts
 
 Choose non-overlapping session components with stable DOM IDs. Render each
 root on the page first. Recovery morphs existing elements; it is not a
 router and cannot create a missing page. For a private board:
 
-```lisp
+#+begin_src lisp
 (fx:register-component-factory app "board"
   (lambda () (make-instance 'board :id "board"))
   :recover (lambda (board session)
              (and (fx:authenticated-p session)
                   (may-view-board-p session board))))
-```
+#+end_src
 
-`may-view-board-p` is your access check. The predicate runs on each
-snapshot, including overflow. Omitting `:recover` opts out. `:recover t`
-always sends the render, **even if the browser has no matching element**.
+=may-view-board-p= is your access check. The predicate runs on each
+snapshot, including overflow. Omitting =:recover= opts out. =:recover t=
+always sends the render, *even if the browser has no matching element*.
 Do not use it for content gated by routing or a permission check. Returning
 NIL withholds a render; it does not erase an old view or authorize actions.
 
@@ -738,14 +729,14 @@ from the transient stream cursor.
 For a local text draft, put a stable, unique key on an input inside the
 root. Include the record identity so different records never share a draft:
 
-```html
+#+begin_src html
 <input type="text" data-fluxion-draft="task-42-title" value="Buy coffee">
-```
+#+end_src
 
 On morph, Fluxion restores edits that differ from the field's default value,
 including after blur. It preserves focus and selection for a focused draft.
 This supports text inputs and textareas, not passwords, hidden fields,
-other control types, `replace`/`inner` patches or page reloads. Remove or
+other control types, =replace=/=inner= patches or page reloads. Remove or
 change the key when the edit is accepted or intentionally discarded.
 Drafts stay in the DOM, not browser storage.
 
@@ -757,25 +748,24 @@ expiry notice and stops reconnecting so the user can copy unsaved text.
 Only one active stream per session is supported; two tabs sharing a cookie
 are not independent subscribers.
 
----
 
-## Thread Safety
+* Thread Safety
 
 Choose ownership according to what must change together:
 
-- **Shared application state**: `:reactive-scope :shared` (default). All sessions select the app's creation graph. Create the app and shared cells inside the same `with-graph` to isolate one application from another.
-- **Independent users**: `:reactive-scope :session`. Each new or restored session gets a fresh graph. Use factories for per-session state. Session actions, page handlers, lifecycle callbacks and `push-component-patch` select this graph. Actions dispatched to globally registered components select the app graph.
-- **Standalone Lattice**: use `make-graph` and `with-graph` directly. Selection alone takes no lock. A single read or write enters the cell's owner automatically.
+- *Shared application state*: =:reactive-scope :shared= (default). All sessions select the app's creation graph. Create the app and shared cells inside the same =with-graph= to isolate one application from another.
+- *Independent users*: =:reactive-scope :session=. Each new or restored session gets a fresh graph. Use factories for per-session state. Session actions, page handlers, lifecycle callbacks and =push-component-patch= select this graph. Actions dispatched to globally registered components select the app graph.
+- *Standalone Lattice*: use =make-graph= and =with-graph= directly. Selection alone takes no lock. A single read or write enters the cell's owner automatically.
 
 Factories can run concurrently for different sessions. Register them before
 serving. Protect shared mutable data separately. A session graph does not
 serialize whole requests, ordinary Lisp slots or database operations.
-Use `with-transaction` for a read-modify-write or a multi-cell update.
+Use =with-transaction= for a read-modify-write or a multi-cell update.
 
-**Background updates:** worker threads do not inherit a request's graph.
+*Background updates:* worker threads do not inherit a request's graph.
 Read slow inputs first, then select the owner for a short transaction:
 
-```lisp
+#+begin_src lisp
 (defun refresh-sensors (temperature-cell humidity-cell)
   (let ((temperature (read-sensor))
         (humidity (read-humidity)))
@@ -783,22 +773,21 @@ Read slow inputs first, then select the owner for a short transaction:
       (fluxion:with-transaction
         (setf (fluxion:cell-value temperature-cell) temperature
               (fluxion:cell-value humidity-cell) humidity)))))
-```
+#+end_src
 
-Both cells must share an owner. If you see `fluxion:graph-mismatch`, compare
-`graph-of` with `current-graph`. Computations, propagators, watcher callbacks
+Both cells must share an owner. If you see =fluxion:graph-mismatch=, compare
+=graph-of= with =current-graph=. Computations, propagators, watcher callbacks
 and connected renders cannot synchronously enter a second graph. Take a
 snapshot before entering the destination transaction or queue a message
 for later. A mismatch prevents the foreign access, not earlier writes:
 Lattice transactions batch propagation and do not provide rollback.
 
----
 
-## Form Validation
+* Form Validation
 
 Fluxion includes a validation DSL for server-side form validation:
 
-```lisp
+#+begin_src lisp
 (let ((result (fluxion.validation:validate params
                 :username (fluxion.validation:required)
                            (fluxion.validation:min-length 3)
@@ -810,16 +799,15 @@ Fluxion includes a validation DSL for server-side form validation:
       (handle-valid-form params)
       ;; Send error events that populate .fluxion-error spans
       (fluxion.validation:validation-error-events result)))
-```
+#+end_src
 
-In your HTML, add `<span class="fluxion-error" data-field="username"></span>` next to each field. The validation error events automatically patch those spans with the error messages.
+In your HTML, add =<span class="fluxion-error" data-field="username"></span>= next to each field. The validation error events automatically patch those spans with the error messages.
 
----
 
-## Comparison with Other Frameworks
+* Comparison with Other Frameworks
 
 | Feature             | Fluxion             | LiveView  | Datastar        | HTMX             |
-| ------------------- | ------------------- | --------- | --------------- | ---------------- |
+|---------------------+---------------------+-----------+-----------------+------------------|
 | Language            | Common Lisp         | Elixir    | Go/Any          | Any              |
 | Transport           | SSE                 | WebSocket | SSE             | AJAX/SSE/WS      |
 | State location      | Server              | Server    | Server          | Client or server |
@@ -830,33 +818,32 @@ In your HTML, add `<span class="fluxion-error" data-field="username"></span>` ne
 
 Fluxion's differentiators for CL developers:
 
-- **CLOS-native** — components are classes, actions are methods, the whole OOP toolkit applies
-- **Lattice reactive engine** — cells, computed cells, propagators, and glitch-free transactions go beyond what other frameworks offer for state management
-- **Thread-safe by default** — the cell graph handles concurrent access without any developer effort
-- **Single-language stack** — server logic in CL, client runtime in Parenscript, zero JavaScript for application developers
+- *CLOS-native* — components are classes, actions are methods, the whole OOP toolkit applies
+- *Lattice reactive engine* — cells, computed cells, propagators, and glitch-free transactions go beyond what other frameworks offer for state management
+- *Thread-safe by default* — the cell graph handles concurrent access without any developer effort
+- *Single-language stack* — server logic in CL, client runtime in Parenscript, zero JavaScript for application developers
 
----
 
-## Load Testing
+* Load Testing
 
 To measure concurrent clients over real sockets, run this from the checkout
 on Linux with SBCL, local ASDF dependencies, Node 22+ and bubblewrap:
 
-```bash
+#+begin_src bash
 LEVELS=1,8,32,64 WINDOW=4 SCOPES=session SOAK=120 tools/benchmark-http > trial.jsonl
-```
+#+end_src
 
 This runs both servers sequentially. It validates each action result, checks
 the session identity and revision in every broadcast, and measures how long
-streams take to drain. Compare the `sustained` windows, not just the fastest
-request rate. A failed run exits nonzero; require a `complete` record for
-each server and scope. See [method and baseline](BENCHMARKS.md).
+streams take to drain. Compare the =sustained= windows, not just the fastest
+request rate. A failed run exits nonzero; require a =complete= record for
+each server and scope. See [[file:BENCHMARKS.org][method and baseline]].
 
 For a quick internal stress test with Dexador:
 
-```bash
+#+begin_src bash
 sbcl --load tests/load-test.lisp
-```
+#+end_src
 
 This exercises:
 
@@ -866,36 +853,35 @@ This exercises:
 - Full HTTP stack (1,600 concurrent GET and POST requests)
 - Memory stability (10 churn cycles checking for leaks)
 
----
 
-## Observability
+* Observability
 
-### Request Logging
+** Request Logging
 
-Every request is logged to `*standard-output*` by default with method, path, status code, and elapsed time:
+Every request is logged to =*standard-output*= by default with method, path, status code, and elapsed time:
 
-```text
+#+begin_example
 [2026-04-22 19:32:10] GET / 200 2.3ms
 [2026-04-22 19:32:10] POST /action/counter/increment 200 0.8ms
 [2026-04-22 19:32:10] GET /health 200 0.1ms
 [2026-04-22 19:32:11] GET /static/style.css 200 0.4ms
-```
+#+end_example
 
-SSE streaming connections are not logged (they return a callback, not a status code). Disable logging with `:request-log nil`:
+SSE streaming connections are not logged (they return a callback, not a status code). Disable logging with =:request-log nil=:
 
-```lisp
+#+begin_src lisp
 (fluxion.server:make-fluxion-app :request-log nil)
-```
+#+end_src
 
-### Health Endpoint
+** Health Endpoint
 
-Every Fluxion app exposes `GET /health` with no session required. Useful for load balancer health checks and container orchestration:
+Every Fluxion app exposes =GET /health= with no session required. Useful for load balancer health checks and container orchestration:
 
-```bash
+#+begin_src bash
 curl http://localhost:5000/health
-```
+#+end_src
 
-```json
+#+begin_src json
 {
   "status": "ok",
   "uptimeSeconds": 3661,
@@ -905,27 +891,26 @@ curl http://localhost:5000/health
   "server": "woo",
   "port": 5000
 }
-```
+#+end_src
 
-### Programmatic Metrics
+** Programmatic Metrics
 
-```lisp
+#+begin_src lisp
 (fluxion.server:app-uptime-seconds app)       ;=> 3661
 (fluxion.server:app-session-count app)         ;=> 42
 (fluxion.server:app-sse-connection-count app)  ;=> 38
-```
+#+end_src
 
-These can be exposed to Prometheus, Grafana, or any monitoring system by adding a `/metrics` route.
+These can be exposed to Prometheus, Grafana, or any monitoring system by adding a =/metrics= route.
 
----
 
-## Middleware Patterns
+* Middleware Patterns
 
 Middleware wraps the Clack handler in an onion-style chain. Each middleware is a function that takes a handler and returns a new handler. Middleware runs in registration order (first = outermost).
 
-### Authentication gate
+** Authentication gate
 
-```lisp
+#+begin_src lisp
 (defun api-key-middleware (handler)
   "Block requests without a valid API key header."
   (lambda (env)
@@ -936,11 +921,11 @@ Middleware wraps the Clack handler in an onion-style chain. Each middleware is a
           (list 401 '(:content-type "text/plain") '("Invalid API key"))))))
 
 (add-middleware app #'api-key-middleware :name :api-key)
-```
+#+end_src
 
-### Request timing / metrics
+** Request timing / metrics
 
-```lisp
+#+begin_src lisp
 (defun metrics-middleware (handler)
   "Track request count and timing for monitoring."
   (let ((counter 0))
@@ -952,13 +937,13 @@ Middleware wraps the Clack handler in an onion-style chain. Each middleware is a
             (* 1000.0 (/ (- (get-internal-real-time) start)
                          (float internal-time-units-per-second))))
           response)))))
-```
+#+end_src
 
-### Conditional middleware
+** Conditional middleware
 
 Short-circuit selectively. Here only POST routes pass through the rate limiter:
 
-```lisp
+#+begin_src lisp
 (add-middleware app
   (lambda (handler)
     (let ((limited (funcall (make-rate-limiter :requests-per-second 5) handler)))
@@ -967,31 +952,30 @@ Short-circuit selectively. Here only POST routes pass through the rate limiter:
             (funcall limited env)
             (funcall handler env)))))
   :name :post-limiter)
-```
+#+end_src
 
-### Middleware ordering
+** Middleware ordering
 
 Middleware applies in registration order. Typical ordering:
 
-1. **CORS** (outermost - adds headers to all responses including errors)
-2. **Request logger** (sees the final status code)
-3. **Rate limiter** (rejects before any work is done)
-4. **Custom auth** (runs after rate limiting passes)
+1. *CORS* (outermost - adds headers to all responses including errors)
+2. *Request logger* (sees the final status code)
+3. *Rate limiter* (rejects before any work is done)
+4. *Custom auth* (runs after rate limiting passes)
 
-```lisp
+#+begin_src lisp
 (add-middleware app (make-cors-middleware) :name :cors)
 (add-middleware app (make-request-logger) :name :logger)
 (add-middleware app (make-rate-limiter :requests-per-second 20) :name :limiter)
 (add-middleware app #'my-auth-middleware :name :auth)
-```
+#+end_src
 
----
 
-## Database Patterns
+* Database Patterns
 
-### Connecting to a database
+** Connecting to a database
 
-```lisp
+#+begin_src lisp
 ;; Load the SQLite backend
 (ql:quickload :fluxion/db-sqlite)
 
@@ -1008,11 +992,11 @@ Middleware applies in registration order. Typical ordering:
 (fluxion.db:connect
   (fluxion.db.pg:make-pg-backend :database "myapp" :host "localhost"
                                   :user "myuser" :password "secret"))
-```
+#+end_src
 
-### Collection CRUD
+** Collection CRUD
 
-```lisp
+#+begin_src lisp
 ;; Create a collection
 (fluxion.db:create "posts"
   '((title :text) (body :text) (author :text) (likes :integer)))
@@ -1039,13 +1023,13 @@ Middleware applies in registration order. Typical ordering:
 ;; Delete
 (fluxion.db:remove "posts"
   (fluxion.db:query (:= _id 1)))
-```
+#+end_src
 
-### Data Models
+** Data Models
 
-For object-oriented access, use `fluxion.db.model`:
+For object-oriented access, use =fluxion.db.model=:
 
-```lisp
+#+begin_src lisp
 ;; Create a model from scratch
 (let ((post (fluxion.db.model:hull "posts")))
   (setf (fluxion.db.model:model-field post "title") "My Post")
@@ -1057,11 +1041,11 @@ For object-oriented access, use `fluxion.db.model`:
                (fluxion.db:query (:= author "alice")))))
   (dolist (p posts)
     (format t "~A~%" (fluxion.db.model:model-field p "title"))))
-```
+#+end_src
 
-### Joins (fluxion/rdb)
+** Joins (fluxion/rdb)
 
-```lisp
+#+begin_src lisp
 (ql:quickload :fluxion/rdb)
 
 ;; Inner join with field selection and sorting
@@ -1078,22 +1062,22 @@ For object-oriented access, use `fluxion.db.model`:
 ;; Raw SQL for complex queries
 (rdb:sql "SELECT author, count(*) AS n FROM posts GROUP BY author")
 (rdb:sql-execute "UPDATE posts SET likes = likes + 1 WHERE _id = ?" 42)
-```
+#+end_src
 
-### Transactions
+** Transactions
 
-```lisp
+#+begin_src lisp
 (fluxion.db:with-transaction ()
   (fluxion.db:insert "ledger" '(("account" . "alice") ("amount" . -100)))
   (fluxion.db:insert "ledger" '(("account" . "bob") ("amount" . 100))))
 ;; Both inserts succeed or neither does.
-```
+#+end_src
 
-### Backend-agnostic code
+** Backend-agnostic code
 
-Write your application against `fluxion.db` generics. Switch backends at startup:
+Write your application against =fluxion.db= generics. Switch backends at startup:
 
-```lisp
+#+begin_src lisp
 (defun connect-db (&key (backend :sqlite) (database "app.db"))
   (ecase backend
     (:sqlite
@@ -1104,36 +1088,35 @@ Write your application against `fluxion.db` generics. Switch backends at startup
      (ql:quickload :fluxion/db-pg)
      (fluxion.db:connect
        (fluxion.db.pg:make-pg-backend :database database)))))
-```
+#+end_src
 
----
 
-## User Accounts and Authentication
+* User Accounts and Authentication
 
-### Loading and initialising
+** Loading and initialising
 
-```lisp
+#+begin_src lisp
 (ql:quickload '(:fluxion/db-sqlite :fluxion/user :fluxion/auth))
 
 (fluxion.db:connect (fluxion.db.sqlite:make-sqlite-backend :database "app.db"))
 (fluxion.user:setup)  ; creates users, fields, permissions tables (idempotent)
-```
+#+end_src
 
-### Creating users
+** Creating users
 
-```lisp
+#+begin_src lisp
 (fluxion.user:create "alice" :password "secret123"
   :fields '(("email" . "alice@example.com") ("org" . "acme")))
 
 ;; User without password (e.g. OAuth-only accounts)
 (fluxion.user:create "bob")
-```
+#+end_src
 
-### Authentication flow
+** Authentication flow
 
 In a login action handler:
 
-```lisp
+#+begin_src lisp
 (fluxion.components:defaction login-form :submit (c params)
   (let ((username (cdr (assoc :username params)))
         (password (cdr (assoc :password params))))
@@ -1144,13 +1127,13 @@ In a login action handler:
       (fluxion.auth:authentication-failed ()
         (list (fluxion.events:make-script-event
                "fluxionShowError('Invalid credentials')"))))))
-```
+#+end_src
 
-`fluxion.auth:login` verifies the password, binds the user to `*current-session*`, loads permissions into `session-user-roles`, and regenerates the CSRF token.
+=fluxion.auth:login= verifies the password, binds the user to =*current-session*=, loads permissions into =session-user-roles=, and regenerates the CSRF token.
 
-### Protecting routes
+** Protecting routes
 
-```lisp
+#+begin_src lisp
 ;; Using the router guard
 (fluxion.server:add-route r :get "/dashboard"
   #'render-dashboard
@@ -1159,33 +1142,33 @@ In a login action handler:
 
 ;; Inside a handler
 (fluxion.auth:require-authenticated)  ; signals not-authenticated if no user
-```
+#+end_src
 
-### Permissions
+** Permissions
 
-Permissions are hierarchical strings. A grant of `"admin"` implies `"admin.users"`, `"admin.users.edit"`, etc.
+Permissions are hierarchical strings. A grant of ="admin"= implies ="admin.users"=, ="admin.users.edit"=, etc.
 
-```lisp
+#+begin_src lisp
 (fluxion.user:grant "alice" "admin")
 (fluxion.user:check "alice" "admin.users.edit")  ; => T
 (fluxion.user:check "alice" "billing")            ; => NIL
 
 ;; Default permissions for new users
 (fluxion.user:add-default-permissions "user.read" "user.profile")
-```
+#+end_src
 
-### Extensible fields
+** Extensible fields
 
-```lisp
+#+begin_src lisp
 (fluxion.user:set-field "alice" "theme" "dark")
 (fluxion.user:field "alice" "theme")    ; => "dark"
 (fluxion.user:fields "alice")           ; => (("email" . "...") ("org" . "...") ("theme" . "dark"))
 (fluxion.user:remove-field "alice" "theme")
-```
+#+end_src
 
-### Hooks
+** Hooks
 
-```lisp
+#+begin_src lisp
 (setf fluxion.auth:*on-login*
       (lambda (user session)
         (log:info "Login: ~A from ~A"
@@ -1195,15 +1178,14 @@ Permissions are hierarchical strings. A grant of `"admin"` implies `"admin.users
 (setf fluxion.auth:*on-logout*
       (lambda (username session)
         (log:info "Logout: ~A" username)))
-```
+#+end_src
 
----
 
-## Ban System
+* Ban System
 
-### Banning and unbanning IPs
+** Banning and unbanning IPs
 
-```lisp
+#+begin_src lisp
 (ql:quickload :fluxion/ban)
 (fluxion.ban:setup)  ; creates bans table (idempotent)
 
@@ -1219,44 +1201,43 @@ Permissions are hierarchical strings. A grant of `"admin"` implies `"admin.users
 
 ;; Unban
 (fluxion.ban:release "10.0.0.5")
-```
+#+end_src
 
-### Middleware integration
+** Middleware integration
 
 Add the ban middleware to reject banned IPs before any request processing:
 
-```lisp
+#+begin_src lisp
 (add-middleware app (fluxion.ban:make-ban-middleware) :name :bans)
-```
+#+end_src
 
 Typical middleware ordering with bans:
 
-```lisp
+#+begin_src lisp
 (add-middleware app (make-cors-middleware) :name :cors)
 (add-middleware app (make-request-logger) :name :logger)
 (add-middleware app (fluxion.ban:make-ban-middleware) :name :bans)
 (add-middleware app (make-rate-limiter :requests-per-second 20) :name :limiter)
-```
+#+end_src
 
-### Maintenance
+** Maintenance
 
-```lisp
+#+begin_src lisp
 ;; List all active bans
 (fluxion.ban:list-bans)
 
 ;; Clean up expired timed bans
 (fluxion.ban:clear-expired)
-```
+#+end_src
 
----
 
-## Granular Rate Limiting
+* Granular Rate Limiting
 
-The core framework's `make-rate-limiter` provides global rate limiting. `fluxion/rate` adds named, per-resource limits with per-client tracking.
+The core framework's =make-rate-limiter= provides global rate limiting. =fluxion/rate= adds named, per-resource limits with per-client tracking.
 
-### Defining limits
+** Defining limits
 
-```lisp
+#+begin_src lisp
 (ql:quickload :fluxion/rate)
 
 ;; 5 login attempts per 60 seconds per IP
@@ -1275,11 +1256,11 @@ The core framework's `make-rate-limiter` provides global rate limiting. `fluxion
   :on-exceeded (lambda (env)
                  (declare (ignore env))
                  '(503 (:content-type "text/plain") ("Upload limit reached"))))
-```
+#+end_src
 
-### Using in handlers
+** Using in handlers
 
-```lisp
+#+begin_src lisp
 ;; Macro form - returns 429 automatically when exceeded
 (fluxion.rate:with-limitation (:login env)
   (handle-login-request ...))
@@ -1293,37 +1274,36 @@ The core framework's `make-rate-limiter` provides global rate limiting. `fluxion
 
 ;; Query remaining without consuming
 (fluxion.rate:left :api env)  ; => 87
-```
+#+end_src
 
-### Key extractors
+** Key extractors
 
-- `fluxion.rate:client-ip` - extract `:remote-addr` from env (default)
-- `fluxion.rate:client-session` - use session ID for per-session limiting
-- `fluxion.rate:client-user` - use authenticated user ID for per-user limiting
+- =fluxion.rate:client-ip= - extract =:remote-addr= from env (default)
+- =fluxion.rate:client-session= - use session ID for per-session limiting
+- =fluxion.rate:client-user= - use authenticated user ID for per-user limiting
 
----
 
-## Action parameters
+* Action parameters
 
 Existing applications get keyword alists by default. For literal field names
 (including underscores, as used in Strata), construct the application with
-`(fluxion.server:make-fluxion-app :parameter-keys :string)`. This applies to
+=(fluxion.server:make-fluxion-app :parameter-keys :string)=. This applies to
 JSON objects, URL-encoded forms and component action query parameters.
-Use `assoc` with `:test #'string=` for the string contract. Body fields come
+Use =assoc= with =:test #'string== for the string contract. Body fields come
 before query fields; the first match wins. Do not mix the two conventions.
 
-## Publishing committed changes
+* Publishing committed changes
 
-Inside `fluxion.db:with-transaction`, register a zero-argument function with
-`fluxion.db:after-commit` to update the UI after a successful database commit.
+Inside =fluxion.db:with-transaction=, register a zero-argument function with
+=fluxion.db:after-commit= to update the UI after a successful database commit.
 Capture data inside the transaction, then use a cell transaction in the
 callback. Callbacks run in order, outside the backend transaction. An error
 stops subsequent callbacks but cannot reverse the commit. Re-read the data
 to recover. These callbacks are not a durable event queue.
 
-## Durable application events
+* Durable application events
 
-Use `fluxion/outbox` when an application event must survive the writer
+Use =fluxion/outbox= when an application event must survive the writer
 exiting immediately after commit. This optional system works with PostgreSQL
 and SQLite 3.35 or later. Use a file-backed SQLite database for persistence.
 It does not load a listener or start a background worker.
@@ -1331,7 +1311,7 @@ It does not load a listener or start a background worker.
 Run this example in a fresh directory. Run it again against the same file
 to check that neither the item nor its event is duplicated.
 
-```lisp
+#+begin_src lisp
 (asdf:load-system "fluxion/db-sqlite")
 (asdf:load-system "fluxion/outbox")
 
@@ -1351,36 +1331,36 @@ to check that neither the item nor its event is duplicated.
                (format t "~&~A ~A ~A (attempt ~D)~%" key topic payload attempt)))
     (assert (= 1 (fxdb:count "tasks" (fxdb:query :all))))
     (assert (zerop (fluxion.outbox:pending-count "audit")))))
-```
+#+end_src
 
-`install` creates two private tables and a pending-event index. Run it
-outside a transaction. `enqueue` requires `fxdb:with-transaction` on the
+=install= creates two private tables and a pending-event index. Run it
+outside a transaction. =enqueue= requires =fxdb:with-transaction= on the
 same backend as the business write. A rollback discards both. Keys are
 unique within a stream. Use a stable key across command retries. An identical
-retry returns the original position and `nil`; changed topic or payload
-signals `fluxion.outbox:event-key-conflict`. This does not undo arbitrary
+retry returns the original position and =nil=; changed topic or payload
+signals =fluxion.outbox:event-key-conflict=. This does not undo arbitrary
 business writes on a retry: guard those writes as in the example.
 
-**Worker contract**
+*Worker contract*
 
-- Call `deliver-next` outside a transaction. It claims the oldest unfinished
+- Call =deliver-next= outside a transaction. It claims the oldest unfinished
   event, commits the claim, then calls the handler outside the database
-  lock. Any normal return, including `nil`, means success. Signal an error
+  lock. Any normal return, including =nil=, means success. Signal an error
   for failure. The error propagates after scheduling a retry.
-- A worker gets `:delivered` after acknowledgement, `:superseded` if a
-  newer attempt owns the event, or `nil` if nothing is ready. Poll again
-  after a delay on idle or failure. `pending-count` includes leased and
+- A worker gets =:delivered= after acknowledgement, =:superseded= if a
+  newer attempt owns the event, or =nil= if nothing is ready. Poll again
+  after a delay on idle or failure. =pending-count= includes leased and
   delayed events. A stalled head blocks its stream, not other streams.
-- `:retry-seconds` defaults to 5. Process exit or non-local escape leaves
-  the event leased until `:lease-seconds` elapses (default 60). Use
+- =:retry-seconds= defaults to 5. Process exit or non-local escape leaves
+  the event leased until =:lease-seconds= elapses (default 60). Use
   synchronised worker clocks and a lease longer than normal handler time.
   Slow attempts can overlap after expiry. A stale worker cannot acknowledge
   a newer attempt, but Fluxion cannot retract an external side effect.
-- Delivery is **at least once** when workers keep retrying and the receiver
+- Delivery is *at least once* when workers keep retrying and the receiver
   eventually succeeds. The printing example can print twice after a crash.
-  For durable effects, atomically record `(stream, key)` with the effect at
+  For durable effects, atomically record =(stream, key)= with the effect at
   the receiver, or pass the key to a service that supports idempotency.
-  See [the recovery fixture](tools/outbox-recovery.lisp) for an example.
+  See [[file:tools/outbox-recovery.lisp][the recovery fixture]] for an example.
 
 There is one acknowledgement per event, not one per subscriber. Use
 separate streams for independent consumers. There is no automatic expiry,
@@ -1388,13 +1368,13 @@ dead-letter policy or pruning: acknowledged rows retain keys and payloads.
 Size the store accordingly and avoid storing secrets. This is not browser
 SSE replay or a native Kairos queue.
 
-## Reactive queries
+* Reactive queries
 
 Use a query cell for state you can reconstruct from the database, not
 for an event that must be delivered exactly once. This example runs in
 a fresh Lisp without loading a web server:
 
-```lisp
+#+begin_src lisp
 (asdf:load-system "fluxion/db-sqlite")
 (asdf:load-system "fluxion/db-reactive")
 
@@ -1413,84 +1393,84 @@ a fresh Lisp without loading a web server:
       (assert (= 2 (fluxion.lattice:cell-value open)))
       (assert (fluxion.lattice:cell-value busy))
       (fluxion.lattice:dispose open))))
-```
+#+end_src
 
 The reader runs synchronously at construction and once per matching
-successful outer commit, before `after-commit` callbacks. An autocommit
-write is a commit too. Use `:backend` to capture a particular connection
-and `:owner` to tie the query to a component or resource scope. Otherwise
+successful outer commit, before =after-commit= callbacks. An autocommit
+write is a commit too. Use =:backend= to capture a particular connection
+and =:owner= to tie the query to a component or resource scope. Otherwise
 dispose it explicitly. Disconnecting the backend also detaches its queries.
 Treat the result as a read-only cell and return fresh, immutable data.
-The default equality test is `equal`; supply `:test` for other result types.
+The default equality test is =equal=; supply =:test= for other result types.
 
-**Dependencies.** Declare all the tables read by a join. SQL collection
-strings match case-insensitively. `:depends-on t` (default) observes every
+*Dependencies.* Declare all the tables read by a join. SQL collection
+strings match case-insensitively. =:depends-on t= (default) observes every
 reported change on this backend. Ordinary CRUD and collection changes
-report the target collection. `fluxion.rdb:sql-execute` conservatively
+report the target collection. =fluxion.rdb:sql-execute= conservatively
 invalidates everything. For triggers, cascades or writes outside the
-normal wrappers, call `(fxdb:invalidate-queries "other_table")` in the
+normal wrappers, call =(fxdb:invalidate-queries "other_table")= in the
 same transaction. This is table-level invalidation, not SQL parsing.
 
-**Kairos.** Use `:depends-on '(:task/name :task/status)` and native
-`kairos:q` in the reader. The adapter binds the correct peer and collects
-attributes from `kairos:tx-assert` and `kairos:tx-retract` inside
-`fxdb:with-transaction`. It refreshes only after peer synchronisation.
+*Kairos.* Use =:depends-on '(:task/name :task/status)= and native
+=kairos:q= in the reader. The adapter binds the correct peer and collects
+attributes from =kairos:tx-assert= and =kairos:tx-retract= inside
+=fxdb:with-transaction=. It refreshes only after peer synchronisation.
 For a versioned reader, return the value and its basis together:
 
-```lisp
+#+begin_src lisp
 (lambda ()
   (let ((basis (kairos:db-basis)))
     (values (kairos:q :select (?name) :where ((?id :task/name ?name))
                       :in (:as-of basis))
             basis)))
-```
+#+end_src
 
-**Concurrent and external writers.** By default a newer refresh request
-supersedes an older in-flight read. With `:versioned t`, the second return
+*Concurrent and external writers.* By default a newer refresh request
+supersedes an older in-flight read. With =:versioned t=, the second return
 value must be a nonnegative integer revision from the same snapshot.
 Only a strictly higher revision can replace the current one, even if the
 query result compared equal last time. Do not substitute a Lattice epoch
 or a row count. Other connections, processes and direct native transactions
 are not monitored. After receiving their commit notification, bind
-`fxdb:*backend*` to the local reader backend and call
-`(fxdb:invalidate-queries "tasks")`, or `(fxdb:invalidate-queries)` if
+=fxdb:*backend*= to the local reader backend and call
+=(fxdb:invalidate-queries "tasks")=, or =(fxdb:invalidate-queries)= if
 keys are unknown. Reconcile on reconnect or by polling with
-`(fluxion.db.reactive:refresh-query open)`. There is no background poller.
+=(fluxion.db.reactive:refresh-query open)=. There is no background poller.
 
-**Session delivery.** Construct the query when mounting a component. Capture
+*Session delivery.* Construct the query when mounting a component. Capture
 the authorised filter and session explicitly, not the writing thread's
 request bindings. Use a component-owned effect to publish to its own queue:
 
-```lisp
+#+begin_src lisp
 (fx:make-effect (list open)
                 (lambda (total)
                   (declare (ignore total))
                   (fx:push-component-patch session badge))
                 :owner badge)
-```
+#+end_src
 
-The badge's `render` method reads `open`. A refresh never appends patches
+The badge's =render= method reads =open=. A refresh never appends patches
 to the writer's private POST response. See the
-[two-session test](tests/test-db-reactive.lisp) for the complete pattern.
+[[file:tests/test-db-reactive.lisp][two-session test]] for the complete pattern.
 
-**Failure and cost.** A reader must not write to the database or rely on a
+*Failure and cost.* A reader must not write to the database or rely on a
 graph lock. Construct and refresh outside both kinds of transaction.
 Keep reads short: they run on the caller's thread. Matching queries are
 read separately, then successful results settle together per graph. If two
 values require exactly the same database snapshot, read them in one query.
-On `fluxion.db.reactive:projection-refresh-error`, the write already
-committed. Inspect `fluxion.db.reactive:refresh-error-cause` and retry
+On =fluxion.db.reactive:projection-refresh-error=, the write already
+committed. Inspect =fluxion.db.reactive:refresh-error-cause= and retry
 the read, not the write. A failed reader retains its last value; other
 readers and registered commit hooks are still attempted.
 
-## Kairos
+* Kairos
 
-With Kairos visible to ASDF, load `fluxion/db-kairos` for native Datalog,
+With Kairos visible to ASDF, load =fluxion/db-kairos= for native Datalog,
 time travel and atomic datom batches. It does not emulate tables, raw SQL,
 joins or SQL-backed services. Use a relational backend alongside it when
 needed. Loading the web framework alone does not load Kairos.
 
-```lisp
+#+begin_src lisp
 (asdf:load-system "fluxion/db-kairos")
 (let* ((fluxion.db:*backend* nil)
        (schema (kairos:defschema (:task/name :db.type/string :db.card/one)))
@@ -1505,22 +1485,22 @@ needed. Loading the web framework alone does not load Kairos.
       (fluxion.db.kairos:with-kairos (store)
         (kairos:q :select (?name) :where ((?id :task/name ?name))
                   :in (:as-of basis)))))) ; the earlier name, "Plan"
-```
+#+end_src
 
-Replace `:memory` with a dedicated WAL path for durability. Keep one open
+Replace =:memory= with a dedicated WAL path for durability. Keep one open
 backend per WAL and use the original schema on reopen. In a request thread
-bind `(let ((fluxion.db:*backend* store)) ...)` around writes. Use only
-`kairos:tx-assert` and `kairos:tx-retract` for staged changes, not a
-separate `kairos:transact`. Reads see the last committed basis. Do not
+bind =(let ((fluxion.db:*backend* store)) ...)= around writes. Use only
+=kairos:tx-assert= and =kairos:tx-retract= for staged changes, not a
+separate =kairos:transact=. Reads see the last committed basis. Do not
 nest transactions or perform network I/O under the peer lock. The adapter
 serialises access per backend; there is no cross-database atomic commit.
-Run `(asdf:test-system "fluxion/db-kairos")` to verify the adapter.
+Run =(asdf:test-system "fluxion/db-kairos")= to verify the adapter.
 
-## Session Persistence
+* Session Persistence
 
-By default, sessions live in memory and are lost on restart. For production, use `fluxion/session-db` to persist sessions to the database.
+By default, sessions live in memory and are lost on restart. For production, use =fluxion/session-db= to persist sessions to the database.
 
-```lisp
+#+begin_src lisp
 (ql:quickload '(:fluxion/db-sqlite :fluxion/session-db))
 
 (let* ((backend (fluxion.db.sqlite:make-sqlite-backend :database "app.db"))
@@ -1530,7 +1510,7 @@ By default, sessions live in memory and are lost on restart. For production, use
               :session-store store :session-persistence :automatic)))
     ;; Register component factories here before serving.
     (fluxion.server:start app handler)))
-```
+#+end_src
 
 Automatic mode prepares the store, discards expired rows and restores active
 sessions when constructing the Clack handler. It writes after normal dispatch
@@ -1540,8 +1520,8 @@ failure propagates to the caller. Use a dedicated connection per app and
 store, not a SQLite handle shared with other transactions. Use a single
 server process per store; this is not distributed session coordination.
 
-In default `:manual` mode call `(fluxion.session.db:restore-sessions app)`
-before starting and `(fluxion.session.db:persist-session app session)` after
+In default =:manual= mode call =(fluxion.session.db:restore-sessions app)=
+before starting and =(fluxion.session.db:persist-session app session)= after
 changes. Also save explicitly for background changes in automatic mode.
 Select a trusted store and serialisable values. Components and
 live connections are not persisted. Existing PostgreSQL installations need
@@ -1549,24 +1529,23 @@ live connections are not persisted. Existing PostgreSQL installations need
 
 Session garbage collection removes expired sessions from the database:
 
-```lisp
+#+begin_src lisp
 (fluxion.server:gc-sessions store 3600)  ; remove sessions older than 1 hour
-```
+#+end_src
 
----
 
-## Troubleshooting
+* Troubleshooting
 
-**SSE connections drop immediately:** Check your reverse proxy config. nginx needs `proxy_buffering off` and a long `proxy_read_timeout`. Caddy works without changes.
+*SSE connections drop immediately:* Check your reverse proxy config. nginx needs =proxy_buffering off= and a long =proxy_read_timeout=. Caddy works without changes.
 
-**Session expired unexpectedly:** Check that the SSE connection remains open, that the browser sends the session cookie and that the configured TTL covers expected disconnections.
+*Session expired unexpectedly:* Check that the SSE connection remains open, that the browser sends the session cookie and that the configured TTL covers expected disconnections.
 
-**CSRF 403 on POST:** Make sure you pass `:csrf-token` to `render-page`. The client reads the token from a `<meta name="fluxion-csrf">` tag.
+*CSRF 403 on POST:* Make sure you pass =:csrf-token= to =render-page=. The client reads the token from a =<meta name="fluxion-csrf">= tag.
 
-**Component not updating:** If the slot is cell-backed, return `'()` from the action (not `nil`). `nil` means "auto-patch the component", which duplicates the cell watcher's patch. `'()` means "I returned an empty event list, do nothing" - the cell handles it.
+*Component not updating:* If the slot is cell-backed, return ='()= from the action (not =nil=). =nil= means "auto-patch the component", which duplicates the cell watcher's patch. ='()= means "I returned an empty event list, do nothing" - the cell handles it.
 
-**Computed cell not recomputing:** Dependencies are tracked by which cells are read during the compute function. If you read a cell conditionally, it won't be tracked on runs where the branch isn't taken. Keep compute functions deterministic in their reads.
+*Computed cell not recomputing:* Dependencies are tracked by which cells are read during the compute function. If you read a cell conditionally, it won't be tracked on runs where the branch isn't taken. Keep compute functions deterministic in their reads.
 
-**Woo won't start:** Install libev: `sudo apt install libev-dev`. Then `(ql:quickload "fluxion/woo")`.
+*Woo won't start:* Install libev: =sudo apt install libev-dev=. Then =(ql:quickload "fluxion/woo")=.
 
-**Slider/input values not updating on morph:** The DOM `value` property diverges from the HTML `value` attribute after user interaction. Fluxion's morph syncs both the attribute and the property on non-focused inputs. If you see stale values, ensure you are using the latest `fluxion.js` build.
+*Slider/input values not updating on morph:* The DOM =value= property diverges from the HTML =value= attribute after user interaction. Fluxion's morph syncs both the attribute and the property on non-focused inputs. If you see stale values, ensure you are using the latest =fluxion.js= build.

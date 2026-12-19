@@ -1,65 +1,66 @@
-# Deploying Fluxion
+#+title: Deploying Fluxion
+#+options: toc:2 num:nil ^:{}
 
 This guide covers deploying a Fluxion application behind a reverse proxy. Fluxion uses Server-Sent Events (SSE) for persistent push connections, which requires specific proxy configuration to work correctly.
 
-## Architecture
+* Architecture
 
-```text
+#+begin_example
 Browser <---> Reverse Proxy (nginx/Caddy) <---> Fluxion (Woo on port 5000)
                   |
              TLS termination
              Static caching
              SSE passthrough
-```
+#+end_example
 
-The reverse proxy handles TLS, serves cached static files, and forwards requests to Woo (or Hunchentoot). The critical thing is that SSE connections on `/sse` must be passed through without buffering.
+The reverse proxy handles TLS, serves cached static files, and forwards requests to Woo (or Hunchentoot). The critical thing is that SSE connections on =/sse= must be passed through without buffering.
 
 Woo uses a fixed pool to prepare SSE updates, and each socket stays on its
 own event loop. Hunchentoot holds a request thread for each stream until
 it ends. Budget additional capacity for ordinary HTTP actions.
 
 On Woo the worker formats events and hands each chunk back to the socket's
-libev loop with `ev_async_send`. Only the loop calls the Clack writer.
+libev loop with =ev_async_send=. Only the loop calls the Clack writer.
 Test a sequence of patches, not just the first one: an initial write can
-reach the browser even if the writer then fails. `tools/test-browser`
+reach the browser even if the writer then fails. =tools/test-browser=
 exercises both backends, reloads two independent sessions and checks cleanup.
 
 On Linux/SBCL, when Clack's Hunchentoot adapter binds its accepted client
-socket, Fluxion sets `TCP_NODELAY` on that connection. Separate short writes
+socket, Fluxion sets =TCP_NODELAY= on that connection. Separate short writes
 for headers and body can otherwise stall behind delayed acknowledgements on
 HTTP/1.1 keep-alive. Other acceptors in the Lisp image are unaffected.
-Check small actions on **reused** connections when changing handlers or
-upgrading Clack. See the [loopback baseline](BENCHMARKS.md); repeat behind
+Check small actions on *reused* connections when changing handlers or
+upgrading Clack. See the [[file:BENCHMARKS.org][loopback baseline]]; repeat behind
 your proxy before choosing a backend or sizing the service.
 
-## Connection Capacity
+* Connection Capacity
 
 Set limits per app at construction. This Hunchentoot example allows 64
 streams with 32 request threads left for actions, health checks, keep-alive
 connections and overlapping reconnects. These numbers illustrate the
 relationships, not a production recommendation.
 
-```lisp
+#+begin_src lisp
 (fx:make-fluxion-app :server :hunchentoot
                      :max-streams 64 :max-thread-count 96
                      :max-accept-count 128 :listen-backlog 256)
-```
+#+end_src
 
-- `:max-streams` defaults to `nil` (no Fluxion limit); zero disables live
-  streams. Excess streams receive HTTP 503 with `Retry-After: 1`. The browser
+- =:max-streams= defaults to =nil= (no Fluxion limit); zero disables live
+  streams. Excess streams receive HTTP 503 with =Retry-After: 1=. The browser
   runtime uses its own reconnect backoff. A session replacing its own
   stream can reconnect at capacity. Allow room for old sockets to drain.
-- Hunchentoot needs both worker settings or neither. `:max-accept-count`
-  must exceed `:max-thread-count`; the stream limit must be below the
+- Hunchentoot needs both worker settings or neither. =:max-accept-count=
+  must exceed =:max-thread-count=; the stream limit must be below the
   worker count. Defaults on the tested version are 120 accepted and 100
-  processing. Admission runs **after** the backend accepts a request.
+  processing. Admission runs *after* the backend accepts a request.
   It cannot guarantee availability if ordinary clients occupy all workers.
-- `:listen-backlog` requests a positive TCP listen queue length (Woo accepts
+- =:listen-backlog= requests a positive TCP listen queue length (Woo accepts
   at most 128). The kernel can cap it. With an explicit Hunchentoot backlog
   Fluxion builds the Clack acceptor directly and starts it synchronously.
   Retest the adapter on Clack upgrades. Omit this setting for backend defaults.
-- Woo shares `:woo-stream-workers` (default 2) across the app. This is
-  independent of `:woo-http-workers`, which opts into multiple Woo request
+- Woo shares =:woo-stream-workers= (default 2) across the app. This is
+  independent of =:woo-http-workers=, which opts into multiple Woo request
   loops. Do not enable concurrent request execution without checking
   application thread safety. A stream still needs a socket, watchers,
   buffers and a bounded queue; check both server and proxy FD limits.
@@ -73,9 +74,9 @@ dispatcher holds at most 4,096 pending jobs; saturation ends the affected
 stream rather than blocking the publisher. Neither limit is a byte quota:
 cap application payload sizes separately. Never use SSE as durable storage.
 
-## Building for Production
+* Building for Production
 
-```lisp
+#+begin_src lisp
 ;; Load and start your app (Woo is the default backend)
 (ql:quickload :my-fluxion-app)
 (my-app:start :port 5000)
@@ -83,7 +84,7 @@ cap application payload sizes separately. Never use SSE as durable storage.
 ;; Or explicitly choose a backend
 (my-app:start :port 5000 :server :woo)        ; production (default)
 (my-app:start :port 5000 :server :hunchentoot) ; debugging
-```
+#+end_src
 
 For a standalone binary:
 
@@ -94,71 +95,71 @@ clients attached. Woo installs process signal watchers; if the enclosing
 application must own SIGTERM, test Hunchentoot as an alternative. Merely
 saving an image with a sleep loop does not implement graceful shutdown.
 
-### SBCL
+** SBCL
 
 Build the browser asset in a separate Lisp process with
-`(fluxion.client:build-client :output-path #p"dist/static/fluxion.js")`.
+=(fluxion.client:build-client :output-path #p"dist/static/fluxion.js")=.
 In a fresh build process, load the application and the chosen transport,
-not `fluxion/client` or the examples. Save **before** opening a database,
+not =fluxion/client= or the examples. Save *before* opening a database,
 creating sessions or starting worker threads. At restart, read service
 configuration, connect to the database, create the app with an explicit
-`:static-dir` and start the listener. Avoid ASDF-relative paths at runtime
+=:static-dir= and start the listener. Avoid ASDF-relative paths at runtime
 if the deployment won't contain the checkout.
 
-```lisp
+#+begin_src lisp
 (sb-ext:save-lisp-and-die "my-app"
   :toplevel (lambda ()
               (my-app:start :port 5000)
               (loop (sleep 3600)))
   :executable t)
-```
+#+end_src
 
 An executable includes the SBCL runtime, not all native dependencies or
 static files. A separate core instead needs a matching SBCL runtime.
 Check the dynamic libraries on the target host, including those loaded
-at runtime through CFFI. Compression (`:compression t` on a supporting
+at runtime through CFFI. Compression (=:compression t= on a supporting
 SBCL) optimises file size, not necessarily startup or RAM. Compare the
-[board measurements](BENCHMARKS.md#p32e-production-images) before choosing.
-The [image fixture](tools/compare/save-board.lisp) also tries clearing
+[[file:BENCHMARKS.org::*P3.2e: production images][board measurements]] before choosing.
+The [[file:tools/compare/save-board.lisp][image fixture]] also tries clearing
 ASDF registrations; avoid this in applications that need runtime system
 discovery. It is not required to run without the source tree.
 
-### CCL
+** CCL
 
-```lisp
+#+begin_src lisp
 (ccl:save-application "my-app"
   :toplevel-function (lambda ()
                        (my-app:start :port 5000)
                        (loop (sleep 3600)))
   :prepend-kernel t)
-```
+#+end_src
 
-Note: On CCL with the Woo backend, avoid starting and stopping multiple servers in the same process (see README for details). For production deployment with a single server instance, Woo on CCL works fine. Alternatively, use `:server :hunchentoot`.
+Note: On CCL with the Woo backend, avoid starting and stopping multiple servers in the same process (see README for details). For production deployment with a single server instance, Woo on CCL works fine. Alternatively, use =:server :hunchentoot=.
 
-Build with `fluxion` or `fluxion/woo` for Woo. A Hunchentoot-only image
-should depend on `fluxion/hunchentoot` instead, not on the umbrella or
-examples. It needs no libev. `fluxion/client`, `fluxion/auth`,
-`fluxion/api` and `fluxion/session-db` select neither listener. Applications
+Build with =fluxion= or =fluxion/woo= for Woo. A Hunchentoot-only image
+should depend on =fluxion/hunchentoot= instead, not on the umbrella or
+examples. It needs no libev. =fluxion/client=, =fluxion/auth=,
+=fluxion/api= and =fluxion/session-db= select neither listener. Applications
 that formerly relied on the umbrella to bundle Hunchentoot must now
-declare it explicitly before saving an image. Verify startup and `/health`
+declare it explicitly before saving an image. Verify startup and =/health=
 without the source tree or compiler cache.
 
 For Woo on Debian and Ubuntu:
 
-```bash
+#+begin_src bash
 # Debian/Ubuntu
 sudo apt install libev-dev
-```
+#+end_src
 
 Run it as a systemd service (see below).
 
-## Caddy
+* Caddy
 
 Caddy is the simplest option. It handles TLS automatically via Let's Encrypt and has sane defaults for proxying.
 
-### Caddyfile
+** Caddyfile
 
-```caddy
+#+begin_src caddy
 myapp.example.com {
     reverse_proxy localhost:5000
 
@@ -169,15 +170,15 @@ myapp.example.com {
         header Cache-Control "public, max-age=31536000, immutable"
     }
 }
-```
+#+end_src
 
-Caddy proxies SSE correctly out of the box with no extra configuration. It does not buffer streaming responses by default, so `/sse` connections work immediately.
+Caddy proxies SSE correctly out of the box with no extra configuration. It does not buffer streaming responses by default, so =/sse= connections work immediately.
 
-### With explicit flush control
+** With explicit flush control
 
 If you want to be explicit about SSE handling:
 
-```caddy
+#+begin_src caddy
 myapp.example.com {
     reverse_proxy localhost:5000 {
         flush_interval -1
@@ -189,15 +190,15 @@ myapp.example.com {
         header Cache-Control "public, max-age=31536000, immutable"
     }
 }
-```
+#+end_src
 
-`flush_interval -1` tells Caddy to flush response bytes immediately (streaming mode). This is already the default for responses with `Content-Type: text/event-stream`, but setting it explicitly covers all cases.
+=flush_interval -1= tells Caddy to flush response bytes immediately (streaming mode). This is already the default for responses with =Content-Type: text/event-stream=, but setting it explicitly covers all cases.
 
-### Caddy as a systemd service
+** Caddy as a systemd service
 
 Caddy installs its own systemd unit if you use the package manager. Otherwise:
 
-```ini
+#+begin_src ini
 [Unit]
 Description=Caddy
 After=network.target
@@ -209,15 +210,15 @@ RestartSec=5
 
 [Install]
 WantedBy=multi-user.target
-```
+#+end_src
 
-## nginx
+* nginx
 
 nginx requires explicit SSE configuration because it buffers proxy responses by default.
 
-### Site config
+** Site config
 
-```nginx
+#+begin_src nginx
 upstream fluxion {
     server 127.0.0.1:5000;
     keepalive 64;
@@ -274,21 +275,21 @@ server {
     server_name myapp.example.com;
     return 301 https://$host$request_uri;
 }
-```
+#+end_src
 
-### Key SSE settings explained
+** Key SSE settings explained
 
-- **`proxy_buffering off`** - nginx buffers proxy responses by default. SSE events will be held until the buffer fills, which means the browser sees nothing for long periods. This must be off for `/sse`.
-- **`proxy_cache off`** - SSE responses must not be cached.
-- **`proxy_read_timeout 86400s`** - the SSE connection is long-lived. Without this, nginx closes it after 60 seconds. Set to 24 hours.
-- **`proxy_http_version 1.1` + `Connection ""`** - use HTTP/1.1 with persistent upstream connections. Required for keepalive to the Hunchentoot backend.
-- **`gzip off`** - gzip buffering breaks SSE streaming. The events are small so compression gains are negligible.
+- =proxy_buffering off= - nginx buffers proxy responses by default. SSE events will be held until the buffer fills, which means the browser sees nothing for long periods. This must be off for =/sse=.
+- =proxy_cache off= - SSE responses must not be cached.
+- =proxy_read_timeout 86400s= - the SSE connection is long-lived. Without this, nginx closes it after 60 seconds. Set to 24 hours.
+- *=proxy_http_version 1.1= + =Connection ""=* - use HTTP/1.1 with persistent upstream connections. Required for keepalive to the Hunchentoot backend.
+- =gzip off= - gzip buffering breaks SSE streaming. The events are small so compression gains are negligible.
 
-## systemd Service
+* systemd Service
 
 Run your Fluxion app as a managed service:
 
-```ini
+#+begin_src ini
 [Unit]
 Description=Fluxion App
 After=network.target
@@ -304,20 +305,20 @@ Environment=HOME=/opt/myapp
 
 [Install]
 WantedBy=multi-user.target
-```
+#+end_src
 
-```bash
+#+begin_src bash
 sudo cp myapp.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable myapp
 sudo systemctl start myapp
-```
+#+end_src
 
-## Session Configuration
+* Session Configuration
 
 For production, tune session settings:
 
-```lisp
+#+begin_src lisp
 (fluxion.server:make-fluxion-app
  :port 5000
  :server :woo             ; default, libev event loop
@@ -325,30 +326,30 @@ For production, tune session settings:
  :reaper-interval 60      ; check every minute
  :request-log t           ; structured request logging (default)
  :static-dir "/opt/myapp/static/")
-```
+#+end_src
 
 The session reaper runs in a background thread and removes expired sessions automatically.
-Use `:reactive-scope :session` for independent per-session components.
+Use =:reactive-scope :session= for independent per-session components.
 This removes graph lock contention between those sessions, not contention
 in the web server or database. It does not distribute state across processes.
 
-## Database Setup
+* Database Setup
 
-If your application uses `fluxion/db`, configure the database at startup.
+If your application uses =fluxion/db=, configure the database at startup.
 
-### SQLite (file-backed)
+** SQLite (file-backed)
 
-```lisp
+#+begin_src lisp
 (ql:quickload :fluxion/db-sqlite)
 (fluxion.db:connect
   (fluxion.db.sqlite:make-sqlite-backend :database "/var/data/app.db"))
-```
+#+end_src
 
 For production, ensure the database directory is writable and backed up regularly. SQLite supports concurrent readers but serializes writes, so it works well for moderate traffic.
 
-### PostgreSQL
+** PostgreSQL
 
-```lisp
+#+begin_src lisp
 (ql:quickload :fluxion/db-pg)
 (fluxion.db:connect
   (fluxion.db.pg:make-pg-backend
@@ -356,33 +357,33 @@ For production, ensure the database directory is writable and backed up regularl
     :host "localhost"
     :user "myuser"
     :password "secret"))
-```
+#+end_src
 
 For production, use environment variables for credentials:
 
-```lisp
+#+begin_src lisp
 (fluxion.db:connect
   (fluxion.db.pg:make-pg-backend
     :database (uiop:getenv "DB_NAME")
     :host (uiop:getenv "DB_HOST")
     :user (uiop:getenv "DB_USER")
     :password (uiop:getenv "DB_PASSWORD")))
-```
+#+end_src
 
-### Table setup
+** Table setup
 
-If your application uses `fluxion/user` or `fluxion/ban`, call their setup functions at startup. These are idempotent:
+If your application uses =fluxion/user= or =fluxion/ban=, call their setup functions at startup. These are idempotent:
 
-```lisp
+#+begin_src lisp
 (fluxion.user:setup)  ; creates users, fields, permissions tables
 (fluxion.ban:setup)   ; creates bans table
-```
+#+end_src
 
-## Session Persistence
+* Session Persistence
 
-By default, sessions live in memory. Use `fluxion/session-db` for production deployments where sessions must survive restarts:
+By default, sessions live in memory. Use =fluxion/session-db= for production deployments where sessions must survive restarts:
 
-```lisp
+#+begin_src lisp
 (ql:quickload :fluxion/session-db)
 
 (let* ((backend (fluxion.db.sqlite:make-sqlite-backend :database "/var/data/app.db"))
@@ -394,25 +395,25 @@ By default, sessions live in memory. Use `fluxion/session-db` for production dep
     ;; Restore sessions from the previous run
     (fluxion.session.db:restore-sessions app store)
     (fluxion.server:start app handler)))
-```
+#+end_src
 
 Periodic garbage collection removes expired sessions from the database. Run this on a timer or at startup:
 
-```lisp
+#+begin_src lisp
 (fluxion.server:gc-sessions store 3600)  ; expire sessions older than 1 hour
-```
+#+end_src
 
 With session persistence, the CSRF mismatch problem described in Troubleshooting is eliminated - sessions survive restarts and clients keep working.
 
-## Health Endpoint
+* Health Endpoint
 
-Every Fluxion app exposes `GET /health` automatically. No session or authentication required.
+Every Fluxion app exposes =GET /health= automatically. No session or authentication required.
 
-```bash
+#+begin_src bash
 curl http://localhost:5000/health
-```
+#+end_src
 
-```json
+#+begin_src json
 {
   "status": "ok",
   "uptime_seconds": 3661,
@@ -432,79 +433,79 @@ curl http://localhost:5000/health
   "server": "woo",
   "port": 5000
 }
-```
+#+end_src
 
-`fluxion.server:app-capacity` returns the same capacity fields in Lisp.
-Optional limits are absent when unset. `sse_connections` counts published
-session queues; `sse_admitted` includes reservations during setup. Counters
+=fluxion.server:app-capacity= returns the same capacity fields in Lisp.
+Optional limits are absent when unset. =sse_connections= counts published
+session queues; =sse_admitted= includes reservations during setup. Counters
 and peak values last for the app object's lifetime. A full stream budget
-does not make the liveness check fail. Alert on low `sse_available` and
-increases in `sse_rejected` or `sse_overflows` (overflowed batches, not
+does not make the liveness check fail. Alert on low =sse_available= and
+increases in =sse_rejected= or =sse_overflows= (overflowed batches, not
 individual dropped events). Woo reports partial writes, stalled writes
 closed by timeout and dispatch queue saturation separately. Protect this
 endpoint at the proxy if operational data should not be public.
 
 Use this for:
 
-- **Load balancer health checks** (nginx `proxy_pass` with health check, Caddy `lb_policy`, etc.)
-- **Container orchestration** (Docker `HEALTHCHECK`, Kubernetes liveness/readiness probes)
-- **Monitoring dashboards** (poll `/health` and alert on non-200 or high session counts)
+- *Load balancer health checks* (nginx =proxy_pass= with health check, Caddy =lb_policy=, etc.)
+- *Container orchestration* (Docker =HEALTHCHECK=, Kubernetes liveness/readiness probes)
+- *Monitoring dashboards* (poll =/health= and alert on non-200 or high session counts)
 
-## Request Logging
+* Request Logging
 
-Every request is logged to `*standard-output*` by default:
+Every request is logged to =*standard-output*= by default:
 
-```text
+#+begin_example
 [2026-04-22 19:32:10] GET / 200 2.3ms
 [2026-04-22 19:32:10] POST /action/counter/increment 200 0.8ms
 [2026-04-22 19:32:10] GET /health 200 0.1ms
-```
+#+end_example
 
 SSE streaming connections are not logged (they return a callback, not a status code). Pipe stdout to a log file or log aggregator in production.
 
-Disable with `:request-log nil` if you handle logging elsewhere.
+Disable with =:request-log nil= if you handle logging elsewhere.
 
-## Checklist
+* Checklist
 
 - [ ] Include the selected adapter at build time; make libev available for Woo
-- [ ] Build the client runtime: `(fluxion.client:build-client)`
-- [ ] Set appropriate `:session-ttl` for your use case
-- [ ] Pass `:csrf-token` to `render-page` in all page handlers
-- [ ] Reverse proxy disables buffering for `/sse`
-- [ ] Reverse proxy sets a long read timeout for `/sse`
+- [ ] Build the client runtime: =(fluxion.client:build-client)=
+- [ ] Set appropriate =:session-ttl= for your use case
+- [ ] Pass =:csrf-token= to =render-page= in all page handlers
+- [ ] Reverse proxy disables buffering for =/sse=
+- [ ] Reverse proxy sets a long read timeout for =/sse=
 - [ ] Static files served with cache headers
 - [ ] TLS configured (Let's Encrypt or your own certs)
-- [ ] Application runs as a systemd service with `Restart=always`
-- [ ] Health check configured: `curl http://localhost:5000/health`
+- [ ] Application runs as a systemd service with =Restart=always=
+- [ ] Health check configured: =curl http://localhost:5000/health=
 - [ ] Request logs piped to a file or log aggregator
-- [ ] Deploy the matching generated `fluxion.js` and invalidate cached old copies.
-- [ ] Preserve `/sse` query strings, session cookies and `X-Fluxion-Revision` through the proxy.
+- [ ] Deploy the matching generated =fluxion.js= and invalidate cached old copies.
+- [ ] Preserve =/sse= query strings, session cookies and =X-Fluxion-Revision= through the proxy.
 - [ ] Verify repeated patches, then disconnect, change server state and confirm opted-in roots catch up without a reload.
 - [ ] Database configured (if using fluxion/db) with appropriate credentials
 - [ ] Database file/directory writable and backed up (SQLite) or connection pool configured (PostgreSQL)
-- [ ] `fluxion.user:setup` and `fluxion.ban:setup` called at startup (if using those systems)
+- [ ] =fluxion.user:setup= and =fluxion.ban:setup= called at startup (if using those systems)
 - [ ] Session persistence configured (if sessions must survive restarts)
 - [ ] Session garbage collection scheduled
 
-## Troubleshooting
+* Troubleshooting
 
-### SSE events not arriving
+** SSE events not arriving
 
-1. Check that `proxy_buffering off` is set for `/sse` in nginx. Caddy does not have this problem.
-2. Check that `proxy_read_timeout` is long enough. A 60s timeout will kill the SSE connection silently.
-3. Look at the browser's Network tab. The `/sse` request should show as "pending" with `Content-Type: text/event-stream`.
+1. Check that =proxy_buffering off= is set for =/sse= in nginx. Caddy does not have this problem.
+2. Check that =proxy_read_timeout= is long enough. A 60s timeout will kill the SSE connection silently.
+3. Look at the browser's Network tab. The =/sse= request should show as "pending" with =Content-Type: text/event-stream=.
 
-### Session cookie not set
+** Session cookie not set
 
-The session cookie is `HttpOnly` and `SameSite=Lax`. If your proxy rewrites the origin, make sure the `Host` header is forwarded correctly.
+The session cookie is =HttpOnly= and =SameSite=Lax=. If your proxy rewrites the origin, make sure the =Host= header is forwarded correctly.
 
-### CSRF token mismatch after deploy
+** CSRF token mismatch after deploy
 
 If you restart the server, all in-memory sessions are lost. Clients with stale session cookies will get new sessions with new CSRF tokens, but their page still has the old token in the meta tag. The next POST will fail with 403. The client should detect this and reload the page. For a smoother experience, consider a full page reload on 403 in your error handler.
 
-### High memory with many SSE connections
+** High memory with many SSE connections
 
 Each SSE connection holds an event queue. A healthy stream refreshes the
-session even when idle, so a shorter `:session-ttl` alone does not bound
+session even when idle, so a shorter =:session-ttl= alone does not bound
 active streams. Monitor thread count, queue pressure and disconnected
 session expiry separately.

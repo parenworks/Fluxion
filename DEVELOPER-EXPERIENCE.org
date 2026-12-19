@@ -28,7 +28,7 @@ needs a local-first design beyond the current server-owned model.
   Do not ask developers to manage writer threads, DOM diffs, retry timers
   or a second client-side copy of the domain model.
 
-Today the [[file:examples/counter.lisp][counter]] demonstrates local state and live patches. [[file:GUIDE.md][The guide]]
+Today the [[file:examples/counter.lisp][counter]] demonstrates local state and live patches. [[file:GUIDE.org][The guide]]
 describes transactions and storage. The clock now uses a component-owned
 effect. Opted-in components can recover missed state after a disconnect.
 The optional =fluxion/db-reactive= system refreshes declared projections
@@ -74,7 +74,7 @@ repeated pushes through the production proxy. Send SIGTERM with clients
 attached; require exit before the supervisor timeout, then restart with
 the same data. Rehearse a failed upgrade with the previous binary and a
 compatible schema. Test restoring a backup separately from binary rollback.
-See [[file:DEPLOYMENT.md][deployment notes]] for current backend constraints.
+See [[file:DEPLOYMENT.org][deployment notes]] for current backend constraints.
 
 * Compare outcomes, not feature lists
 
@@ -88,13 +88,13 @@ threads, bytes and errors. Publish workload scripts and raw samples.
 Keep the optional temporal-history exercise separate from the common
 workload. Report where a simpler alternative wins.
 
-The [[file:tools/compare/README.md][shared board baseline]] measures a single matched interaction in four
-stacks. See [[file:BENCHMARKS.md][results and limits]]. A fresh viewer joining after missed
+The [[file:tools/compare/README.org][shared board baseline]] measures a single matched interaction in four
+stacks. See [[file:BENCHMARKS.org][results and limits]]. A fresh viewer joining after missed
 updates does not establish draft recovery.
 
 * P3.3 release fixture
 
-[[file:starter/README.md][Fieldnotes]] is the hand-written path: a minimal tally and a two-person
+[[file:starter/README.org][Fieldnotes]] is the hand-written path: a minimal tally and a two-person
 SQLite board. [[file:tools/test-distribution][The offline release check]] builds from a source archive,
 starts development and packaged applications, rejects a stale toggle,
 recovers the same tab's draft after a gap and reopens committed data
@@ -104,7 +104,7 @@ a backup restoration or a historical query. Keep those exercises separate.
 * Next implementation decision
 
 The counter now exercises a real disconnect, two missed changes, a local
-draft and an action whose response is lost. The [[file:BENCHMARKS.md][socket benchmark]] measures
+draft and an action whose response is lost. The [[file:BENCHMARKS.org][socket benchmark]] measures
 reconnect waves, mixed traffic and resource recovery. It exposed a real
 deployment problem: long-lived streams compete with actions for worker
 slots on Hunchentoot. Check =fluxion.server:app-capacity= before startup
