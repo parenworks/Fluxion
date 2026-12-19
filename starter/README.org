@@ -32,7 +32,10 @@ cd ../my-app
 #+end_src
 
 =FLUXION_ROOT= points at the directory containing =fluxion.asd=. Inside
-the checkout the script finds it automatically. For a nonstandard
+the checkout the script finds it automatically and prefers that checkout
+over other copies registered with ASDF. If you previously saw an undefined
+=MAKE-KEYED-COLLECTION= error, restart =./app dev board= from this updated
+starter. No database reset or global registry edit is needed. For a nonstandard
 Quicklisp installation set =QUICKLISP_SETUP= to the absolute setup file.
 The script skips user init files and loads =~/quicklisp/setup.lisp= if
 present. Without a setup file, make all dependencies available to ASDF

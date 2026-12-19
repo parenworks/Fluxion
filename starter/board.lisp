@@ -55,7 +55,7 @@
 (defun install (app)
   (let ((source (fluxion.db.reactive:make-reactive-query #'tasks)))
     (register-component-factory app "tasks"
-      (lambda () (make-keyed-collection :id "tasks" :source source :key #'first :render #'row-html))
+      (lambda () (fx:make-keyed-collection :id "tasks" :source source :key #'first :render #'row-html))
       :recover t)
     (register-component-factory app "summary"
       (lambda () (make-instance 'summary :source source)) :recover t))

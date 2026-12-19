@@ -11,7 +11,10 @@ mkdir /tmp/src /tmp/install /tmp/data
 tar -xzf /tmp/release.tgz -C /tmp/src --strip-components=1
 cp -R /tmp/src/starter "/tmp/my app"
 cd "/tmp/my app"
-export FLUXION_ROOT=/tmp/src CL_SOURCE_REGISTRY=/tmp/deps//: XDG_CACHE_HOME=/tmp/cache
+# A machine with another Fluxion checkout must still load the release.
+mkdir /tmp/other
+printf '%s\n' '(error "Loaded the wrong Fluxion checkout")' > /tmp/other/fluxion.asd
+export FLUXION_ROOT=/tmp/src CL_SOURCE_REGISTRY=/tmp/other/:/tmp/deps//: XDG_CACHE_HOME=/tmp/cache
 unset QUICKLISP_SETUP SBCL
 for app in tally board; do
   ./app package "$app"

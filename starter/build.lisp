@@ -1,9 +1,17 @@
 (in-package #:cl-user)
 
-(let ((root (uiop:getenv "FLUXION_ROOT")))
-  (when root
-    (asdf:load-asd (truename (merge-pathnames "fluxion.asd" (uiop:ensure-directory-pathname root))))))
-(asdf:load-asd (truename "fieldnotes.asd"))
+;; LOAD-ASD alone can lose to an older checkout in ASDF's source registry
+;; when Quicklisp resolves a secondary system such as fluxion/client.
+(defun prefer-local-system (name root)
+  (let ((directory (truename (uiop:ensure-directory-pathname root))))
+    (push directory asdf:*central-registry*)
+    (unless (and (probe-file (merge-pathnames (format nil "~A.asd" name) directory))
+                 (equal directory (truename (asdf:system-source-directory name))))
+      (error "Could not load ~A from ~A" name directory))))
+
+(when (uiop:getenv "FLUXION_ROOT")
+  (prefer-local-system "fluxion" (uiop:getenv "FLUXION_ROOT")))
+(prefer-local-system "fieldnotes" "./")
 
 (defun load-app-system (system)
   (if (find-package :quicklisp)
