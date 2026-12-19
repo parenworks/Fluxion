@@ -679,8 +679,8 @@ This produces a single binary with no runtime dependencies (except libev if usin
 Understanding the SSE connection flow:
 
 1. Browser loads the page (GET request creates a session)
-2. Client runtime opens =EventSource= to =/sse?sync=1&since== with the session cookie
-3. Server installs the new queue, closes the previous one and calls =component-connected=
+2. Client runtime opens =EventSource= to =/sse?sync=1&since=&view=KEY= with the session cookie
+3. Server installs the queue, replaces only the previous queue for this view and calls =component-connected=
 4. Client applies a =fluxion-sync= frame containing authorized recovery roots
 5. By default the server pushes normal events and sends a =fluxion-cursor= after each batch
 6. On disconnect, the client reconnects with its last processed cursor and exponential backoff
@@ -769,8 +769,13 @@ Fluxion shows a warning and resynchronizes, never automatically repeating
 the action. Use application idempotency keys for operations that must
 survive manual retries. When the session is missing, the browser shows an
 expiry notice and stops reconnecting so the user can copy unsaved text.
-Only one active stream per session is supported; two tabs sharing a cookie
-are not independent subscribers.
+
+Tabs sharing a cookie have separate streams but share the component
+instances. A session push reaches all tabs. After a browser action, the
+other tabs refresh their authorized =:recover= roots. The initiating
+tab alone receives the action response. Use a private window or another
+browser profile for a separate session. Each live tab consumes a stream
+slot. Reconnecting the same view can reuse its existing slot.
 
 
 * Thread Safety

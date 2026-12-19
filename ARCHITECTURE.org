@@ -161,7 +161,7 @@ keys are added. Strata must adopt its companion change before switching.
 ** Session ownership
 
 An application owns the session table; a session owns the component tree
-and event queue. Memory remains the default. The optional store protocol
+and a queue per connected view. Memory remains the default. The optional store protocol
 is =store-setup=, =store-session=, =load-session=, =load-all-sessions=,
 =delete-session= and =gc-sessions=. The existence of an adapter alone does
 not imply automatic restart recovery. With =:session-persistence :automatic=
@@ -333,7 +333,10 @@ See [[file:src/woo-stream.lisp][Woo integration]], [[file:DEPLOYMENT.org][capaci
 
 ** Stream recovery
 
-The runtime requests =/sse?sync=1&since=N= (empty cursor on first open).
+The runtime requests =/sse?sync=1&since=N&view=KEY= (empty cursor on first open).
+The document creates a fresh key and reuses it for reconnects. A repeat
+key replaces only the corresponding queue within the cookie's session.
+The key is not a credential. Clients omitting it share one legacy slot.
 Unversioned =/sse= retains the original event protocol. A session's volatile
 revision advances on push, even without a reader, and on successful POST
 responses in apps with recovery policies. It is neither a durable database
@@ -341,7 +344,7 @@ revision nor a total order of application writes.
 
 Publication and queue replacement share the session stream lock. Install
 the new queue before rendering. =push-events= appends a nonempty list
-under one queue lock and wakes the reader once. The session revision
+to each queue, taking one queue lock at a time and waking its reader once. The session revision
 still advances per event. A reader cannot drain a prefix mid-enqueue,
 but the browser normally receives distinct SSE events. Drain events together
 with the final revision and a reset-on-drain overflow flag. Never render
@@ -350,14 +353,20 @@ IDs and end with =fluxion-cursor=. On overflow, discard the incomplete
 batch rather than applying stale relative updates to a fresh view.
 
 =fluxion-sync= carries current authorized morph patches, a revision and
-one of =initial=, =reconnect=, =gap= or =overflow=. The browser advances
+one of =initial=, =reconnect=, =gap=, =peer= or =overflow=. The browser advances
 only after applying the frame. If a later =X-Fluxion-Revision= POST result
 has already arrived on a separate connection, request a new render rather
 than undoing the edit. Ignore callbacks from replaced EventSources. A
 missing session produces =fluxion-expired=, not a replacement identity.
 
+POST dispatch and revision assignment are serialized per session. The
+runtime sends =X-Fluxion-View= so the server can invalidate sibling views
+without forwarding scripts or redirects. Their writers coalesce those
+notifications and re-render authorized recovery roots. A late POST patch
+cannot overwrite a newer snapshot of that selector.
+
 This repairs current state for opted-in components. It is not an atomic
-multi-component snapshot, multi-tab fan-out, offline editing or replay.
+multi-component snapshot, offline editing or replay.
 Applications must still coordinate concurrent writes and persist business
 events. See [[file:GUIDE.org][the guide]] and [[file:tools/browser-fixture.lisp][the isolated browser fixture]].
 

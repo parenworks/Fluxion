@@ -80,6 +80,7 @@
 ;;; -------------------------------------------------------
 
 (defun session-stream-count (session)
+  "Count open queues across all views of this session."
   (bt:with-lock-held ((session-stream-lock session))
     (loop for queue being the hash-values of (session-streams session)
           count (not (eq-closed-p queue)))))

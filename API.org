@@ -680,6 +680,8 @@ Slots:
 - =last-accessed-at= :: Universal time of last request using this session.
 - =event-queue= :: Event queue for persistent SSE push. Created on first /sse connect.
 - =stream-lock=
+- =streams=
+- =action-lock=
 - =stream-revision=
 - =closed=
 - =csrf-token= :: Random token for CSRF protection. Validated on every POST.
@@ -880,11 +882,7 @@ Inherits from: =fluxion-error=
 
 *** =session-event-queue (session)=
 
-: The most recently installed queue, not a collection of live connections.
-
-*** =session-stream-count (session)=
-
-: Count open queues across all views of this session.
+: The most recently installed queue. Use session-stream-count for live views.
 
 *** =session-graph (session)=
 
@@ -1126,6 +1124,10 @@ Inherits from: =fluxion-error=
 *** =session-expired-p (session ttl)=
 
 : Return T if SESSION has not been accessed within TTL seconds.
+
+*** =session-stream-count (session)=
+
+: Count open queues across all views of this session.
 
 *** =start-session-reaper (app)=
 
