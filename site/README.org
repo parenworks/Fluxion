@@ -24,18 +24,50 @@ Serve the site at the origin root, not a subpath. Follow the
 long timeouts. The example caps live streams at 64; measure actual capacity
 before publicity. The public routes omit application metrics.
 
-Before announcing a URL, run the browser check through the proxy, confirm
-the live counter and fresh session behaviour and verify restart recovery.
-Set the repository homepage to the approved HTTPS URL and configure its
-social preview using [[file:../brand/social.png][the social card]]. Do not expose Fieldnotes or any
-development register through the site.
+** Standalone deployment
+
+The public origin is https://fluxion.paren.works/. Run the following
+from a clean, trusted checkout, using a root SSH host alias. The script
+ships committed sources only, builds with SBCL on the target under
+the service account, starts a test process on loopback port 25310,
+and verifies the home page, runtime and logo before switching releases.
+An unsuccessful service health check switches back to the previous
+executable and assets. Deploying restarts the in-memory counters.
+
+#+begin_src sh
+./site/deploy HOST
+node site/check.cjs https://fluxion.paren.works/
+#+end_src
+
+For separate approval steps use =./site/deploy HOST --stage= followed by
+=./site/deploy HOST --activate= at the same commit. Releases and logs
+remain in =/opt/fluxion-site/releases=; review disk usage periodically.
+The =current= and =previous= links select complete releases. To revert,
+switch =current= to the prior release, restart =fluxion-site.service=
+and verify a new counter session.
+
+Host prerequisites: GNU/Linux, systemd, SBCL, curl, util-linux, a
+non-login =fluxion-site= user and group, and root-owned
+=/opt/fluxion-site/{deps,releases}=. Populate =deps= with the ASDF
+sources for =fluxion/hunchentoot= and =fluxion/client=. Install
+[[file:fluxion-site.service][the unit]] under =/etc/systemd/system= and run =systemctl daemon-reload=.
+Enable the unit at boot after a successful first deployment. For local
+builds, =FLUXION_SITE_BUILD=/absolute/path/to/server ./site/serve=
+saves an executable instead of starting it. Run from a directory with
+=static/= and a sibling =../brand/=.
+
+The script never edits the proxy. Back up the active configuration,
+add [[file:Caddyfile][the origin block]], validate the complete file and reload Caddy.
+Run the browser check through the proxy. When changing domains, update
+the Open Graph image origin in =server.lisp= and the repository homepage.
+Do not expose Fieldnotes or any development register through the site.
 
 * Browser check
 
 With Chromium and Playwright Core available, run
 =node site/check.cjs http://127.0.0.1:5310/= in another terminal.
-This opens two isolated browser contexts and changes their disposable
-counters. Use only a local or staging instance.
+This opens two isolated browser contexts and changes only their
+disposable counters.
 
 * Assets
 

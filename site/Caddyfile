@@ -1,0 +1,15 @@
+fluxion.paren.works {
+	encode zstd gzip
+	request_body {
+		max_size 16KB
+	}
+	reverse_proxy 127.0.0.1:5310 {
+		flush_interval -1
+		header_down Set-Cookie "(.*)" "$1; Secure"
+	}
+	header {
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy no-referrer
+	}
+}

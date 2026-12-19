@@ -1,0 +1,28 @@
+[Unit]
+Description=Fluxion project site
+After=network.target
+
+[Service]
+Type=exec
+User=fluxion-site
+Group=fluxion-site
+WorkingDirectory=/opt/fluxion-site/current/site
+ExecStart=/opt/fluxion-site/current/site/server
+Environment=PORT=5310
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

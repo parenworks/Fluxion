@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+# Run from a trusted checkout. The target must already have the unit and ASDF sources.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+host=${1:?Usage: site/deploy SSH_HOST [--stage|--activate]}
+mode=${2:---deploy}
+case "$mode" in --stage|--activate|--deploy) ;; *) exit 2 ;; esac
+test -z "$(git status --porcelain)" || { echo 'Commit changes before deploying.' >&2; exit 1; }
+rev=$(git rev-parse HEAD)
+remote=(ssh -o BatchMode=yes -o StrictHostKeyChecking=yes "$host")
+base=/opt/fluxion-site
+if [[ $mode != --activate ]]; then
+  dest=$("${remote[@]}" "mktemp -d $base/releases/$rev.XXXXXXXX")
+  [[ $dest =~ ^/opt/fluxion-site/releases/$rev\.[[:alnum:]]+$ ]]
+  git archive "$rev" fluxion.asd src client brand site LICENSE |
+    gzip | "${remote[@]}" "tar -xzf - -C '$dest' && chmod 755 '$dest'"
+else
+  dest=$("${remote[@]}" "readlink '$base/staged'")
+  [[ $dest =~ ^/opt/fluxion-site/releases/$rev\.[[:alnum:]]+$ ]]
+fi
+
+"${remote[@]}" "bash -seu -- '$dest' '$mode'" <<'REMOTE'
+base=/opt/fluxion-site
+dest=$1
+mode=$2
+exec 9>"$base/deploy.lock"
+flock -n 9
+cd "$dest/site"
+cmp fluxion-site.service /etc/systemd/system/fluxion-site.service
+link() {
+  ln -s "$1" "$base/.$2.$$"
+  mv -Tf "$base/.$2.$$" "$base/$2"
+}
+if [[ $mode != --activate ]]; then
+  install -d -o fluxion-site -g fluxion-site -m 700 "$base/build"
+  # Compile as the service user with an explicit, offline dependency registry.
+  if ! runuser -u fluxion-site -- env HOME="$base/build" XDG_CACHE_HOME="$base/build/cache" \
+      CL_SOURCE_REGISTRY="$dest/:$base/deps//:" FLUXION_SITE_BUILD="$base/build/server.$$" \
+      QUICKLISP_SETUP=/nonexistent ./serve > "$dest/build.log" 2>&1; then
+    tail -50 "$dest/build.log" >&2
+    exit 1
+  fi
+  mv "$base/build/server.$$" server
+  chown root:root server
+  chmod 755 server
+  printf '%s\n' "$dest" > "$dest/built"
+fi
+test "$(cat "$dest/built")" = "$dest"
+ready() {
+  local addr=http://127.0.0.1:$1
+  for _ in {1..40}; do
+    if curl -fs --max-time 3 "$addr/" | grep 'Session counter' >/dev/null &&
+       curl -fs --max-time 3 "$addr/static/fluxion.js" >/dev/null &&
+       curl -fs --max-time 3 "$addr/static/mark.svg" >/dev/null; then
+      return 0
+    fi
+    sleep .25
+  done
+  return 1
+}
+PORT=25310 setpriv --reuid=fluxion-site --regid=fluxion-site --init-groups ./server &
+pid=$!
+trap 'kill -TERM "$pid" 2>/dev/null || true; wait "$pid" || true' EXIT
+ready 25310
+kill -TERM "$pid"
+wait "$pid"
+trap - EXIT
+echo "Verified $dest"
+if [[ $mode == --stage ]]; then
+  link "$dest" staged
+  exit 0
+fi
+
+old=$(readlink "$base/current" || true)
+if [[ -n $old ]]; then link "$old" previous; fi
+link "$dest" current
+if systemctl restart fluxion-site.service && ready 5310 && systemctl is-active --quiet fluxion-site.service; then
+  echo "Serving $dest"
+else
+  if [[ -n $old ]]; then
+    link "$old" current
+    systemctl restart fluxion-site.service
+    ready 5310
+    echo "Restored $old" >&2
+  fi
+  exit 1
+fi
+REMOTE
