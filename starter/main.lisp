@@ -20,7 +20,8 @@
   (list 200 '(:content-type "text/html; charset=utf-8")
         (list (render-page
                :title "Fieldnotes" :csrf-token (session-csrf-token session)
-               :head-html "<link rel='stylesheet' href='/static/site.css'>
+               :head-html "<link rel='icon' href='data:,'>
+                           <link rel='stylesheet' href='/static/site.css'>
                            <meta name='fluxion-stream' content='compact-v1'>"
                :body-html (spinneret:with-html-string
                             (:main (:header "Fieldnotes") (:raw body)))))))

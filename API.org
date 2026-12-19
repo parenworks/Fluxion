@@ -637,6 +637,7 @@ Slots:
 - =graph=
 - =reactive-scope=
 - =session-ttl= :: Session time-to-live in seconds. Default 1 hour.
+- =session-cookie-name=
 - =reaper-thread= :: Background thread that periodically removes expired sessions.
 - =reaper-stop-flag= :: When T, the reaper thread exits on its next cycle.
 - =reaper-interval= :: Seconds between session reaper runs. Default 60.
@@ -1024,7 +1025,7 @@ Inherits from: =fluxion-error=
 : ALLOWED-HEADERS: list of header name strings.
 : MAX-AGE: preflight cache duration in seconds (default 86400).
 
-*** =make-fluxion-app (&key (port 5000) static-dir (session-ttl 3600) max-streams listen-backlog max-thread-count max-accept-count woo-http-workers (woo-stream-workers 2) (reactive-scope shared) (parameter-keys keyword) (session-store (make-instance (quote memory-session-store))) (session-persistence manual) (reaper-interval 60) (server (default-transport)) (request-log t))=
+*** =make-fluxion-app (&key (port 5000) static-dir (session-ttl 3600) (session-cookie-name +session-cookie-name+) max-streams listen-backlog max-thread-count max-accept-count woo-http-workers (woo-stream-workers 2) (reactive-scope shared) (parameter-keys keyword) (session-store (make-instance (quote memory-session-store))) (session-persistence manual) (reaper-interval 60) (server (default-transport)) (request-log t))=
 
 : Create a new Fluxion application instance.
 : SERVER defaults to :woo unless only the Hunchentoot adapter is loaded.
@@ -1040,6 +1041,7 @@ Inherits from: =fluxion-error=
 : REACTIVE-SCOPE: :SHARED uses the application's creation graph (default).
 : :SESSION selects a fresh graph per session, including restored sessions.
 : PARAMETER-KEYS: :KEYWORD for legacy actions, :STRING for literal JSON keys.
+: SESSION-COOKIE-NAME: use distinct names for apps sharing a host, even on different ports.
 : SESSION-PERSISTENCE :AUTOMATIC restores SESSION-STORE at startup, saves
 : after request dispatch and collects expired records. Default :MANUAL.
 : Middleware is added after creation via ADD-MIDDLEWARE.

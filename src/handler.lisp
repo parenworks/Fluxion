@@ -449,7 +449,7 @@ HTML page response."
                  (setf response (revisioned-response session response)))
                ;; Set session cookie on new sessions (skip for streaming responses)
                (let ((final (if (and new-session-p (listp response))
-                                (set-session-cookie response session)
+                                (set-session-cookie response session (app-session-cookie-name app))
                                 response)))
                  (finish-request final))))))))))
 

@@ -64,6 +64,8 @@
                 :accessor app-session-ttl
                 :initform 3600
                 :documentation "Session time-to-live in seconds. Default 1 hour.")
+   (session-cookie-name :initarg :session-cookie-name :initform +session-cookie-name+
+                        :reader app-session-cookie-name)
    (reaper-thread :initform nil
                   :accessor app-reaper-thread
                   :documentation "Background thread that periodically removes expired sessions.")
@@ -140,6 +142,7 @@
         (error ":MAX-STREAMS must leave room for actions in ~D ~A threads." workers server)))))
 
 (defun make-fluxion-app (&key (port 5000) static-dir (session-ttl 3600)
+                             (session-cookie-name +session-cookie-name+)
                              max-streams listen-backlog max-thread-count max-accept-count
                              woo-http-workers (woo-stream-workers 2)
                              (reactive-scope :shared)
@@ -161,6 +164,7 @@ REQUEST-LOG: when non-nil (default T), logs every request.
 REACTIVE-SCOPE: :SHARED uses the application's creation graph (default).
 :SESSION selects a fresh graph per session, including restored sessions.
 PARAMETER-KEYS: :KEYWORD for legacy actions, :STRING for literal JSON keys.
+SESSION-COOKIE-NAME: use distinct names for apps sharing a host, even on different ports.
 SESSION-PERSISTENCE :AUTOMATIC restores SESSION-STORE at startup, saves
 after request dispatch and collects expired records. Default :MANUAL.
 Middleware is added after creation via ADD-MIDDLEWARE."
@@ -170,6 +174,11 @@ Middleware is added after creation via ADD-MIDDLEWARE."
   (check-type reactive-scope (member :shared :session))
   (check-type parameter-keys (member :keyword :string))
   (check-type session-persistence (member :manual :automatic))
+  (unless (and (stringp session-cookie-name) (plusp (length session-cookie-name))
+               (every (lambda (c) (or (char<= #\a c #\z) (char<= #\A c #\Z)
+                                      (char<= #\0 c #\9) (find c "-_.")))
+                      session-cookie-name))
+    (error "Session cookie names must contain only ASCII letters, digits, hyphens, dots or underscores."))
   (when (and (eq session-persistence :automatic) (typep session-store 'memory-session-store))
     (error "Automatic persistence requires a persistent session store."))
   (make-instance 'fluxion-app :port port :static-dir static-dir
@@ -184,6 +193,7 @@ Middleware is added after creation via ADD-MIDDLEWARE."
                               :session-store session-store
                               :session-persistence session-persistence
                               :session-ttl session-ttl
+                              :session-cookie-name (copy-seq session-cookie-name)
                               :reaper-interval reaper-interval
                               :server server
                               :request-log request-log))
@@ -365,7 +375,7 @@ session cursor but are not retained for replay."
 (defun get-or-create-session (app env &key existing-only)
   "Return (values session is-new-p). Creates a new session if needed.
 Ensures per-session component instances are created from factories."
-  (let ((sid (get-session-id-from-env env)))
+  (let ((sid (get-session-id-from-env env (app-session-cookie-name app))))
     (when sid
       (bt:with-lock-held ((app-session-lock app))
         (let ((existing (gethash sid (app-sessions app))))

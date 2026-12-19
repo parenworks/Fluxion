@@ -4,6 +4,26 @@
 (in-package #:fluxion.tests)
 (in-suite server-suite)
 
+(test distinct-session-cookies-on-one-host
+  (flet ((handler (app)
+           (fluxion.server::make-clack-app
+            app (lambda (app session env)
+                  (declare (ignore app env))
+                  (list 200 nil (list (fluxion.server:session-id session)))))))
+    (let* ((first (handler (fx:make-fluxion-app :request-log nil)))
+           (second (handler (fx:make-fluxion-app :session-cookie-name "journal-sid" :request-log nil)))
+           (a (funcall first '(:path-info "/")))
+           (b (funcall second '(:path-info "/")))
+           (cookie-a (first (uiop:split-string (getf (second a) :set-cookie) :separator ";")))
+           (cookie-b (first (uiop:split-string (getf (second b) :set-cookie) :separator ";")))
+           (env (list :path-info "/" :http-cookie (format nil "~A; ~A" cookie-a cookie-b))))
+      (is (uiop:string-prefix-p "fluxion-sid=" cookie-a))
+      (is (uiop:string-prefix-p "journal-sid=" cookie-b))
+      (is (equal (third a) (third (funcall first env))))
+      (is (equal (third b) (third (funcall second env))))))
+  (signals error (fx:make-fluxion-app :session-cookie-name ""))
+  (signals error (fx:make-fluxion-app :session-cookie-name "a;b")))
+
 (test disconnected-stream-releases-queue
   "A failed streaming writer must not continue to count as a subscriber."
   (let* ((app (fluxion.server:make-fluxion-app :server :hunchentoot :request-log nil))

@@ -230,15 +230,15 @@ Handles both Lack's :headers hash-table and raw :http-cookie plist key."
               collect (cons (subseq trimmed 0 eqpos)
                             (subseq trimmed (1+ eqpos)))))))
 
-(defun get-session-id-from-env (env)
+(defun get-session-id-from-env (env name)
   "Extract the Fluxion session ID from cookies, or NIL."
   (let ((cookies (parse-cookies env)))
-    (cdr (assoc +session-cookie-name+ cookies :test #'string=))))
+    (cdr (assoc name cookies :test #'string=))))
 
-(defun set-session-cookie (response session)
+(defun set-session-cookie (response session name)
   "Add a Set-Cookie header to RESPONSE for SESSION."
   (let ((cookie (format nil "~A=~A; Path=/; HttpOnly; SameSite=Lax"
-                        +session-cookie-name+ (session-id session))))
+                        name (session-id session))))
     (list (first response)
           (append (second response) (list :set-cookie cookie))
           (third response))))
