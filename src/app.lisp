@@ -273,14 +273,14 @@ of SSE events to send, or write directly to an event stream."))
                 (make-patch-event selector html :mode mode))))
 
 (defun push-events (session events)
-  "Publish a batch to the current stream. Disconnected pushes advance the
+  "Publish a batch to every current view. Disconnected pushes advance the
 session cursor but are not retained for replay."
   ;; Queue replacement and publication must agree on the cursor boundary.
   (bt:with-lock-held ((session-stream-lock session))
     (unless (session-closed-p session)
-      (let ((queue (session-event-queue session))
-            (revision (incf (session-stream-revision session) (length events))))
-        (when queue (enqueue-events queue events revision)))))
+      (let ((revision (incf (session-stream-revision session) (length events))))
+        (loop for queue being the hash-values of (session-streams session)
+              do (enqueue-events queue events revision)))))
   nil)
 
 (defun push-event (session event)
@@ -400,16 +400,10 @@ Ensures per-session component instances are created from factories."
   (hash-table-count (app-sessions app)))
 
 (defun app-sse-connection-count (app)
-  "Return the number of sessions with active (not closed) event queues."
-  (let ((count 0))
-    (bt:with-lock-held ((app-session-lock app))
-      (maphash (lambda (sid session)
-                 (declare (ignore sid))
-                 (let ((q (session-event-queue session)))
-                   (when (and q (not (eq-closed-p q)))
-                     (incf count))))
-               (app-sessions app)))
-    count))
+  "Count live streams, including multiple views of the same session."
+  (bt:with-lock-held ((app-session-lock app))
+    (loop for session being the hash-values of (app-sessions app)
+          sum (session-stream-count session))))
 
 (defun app-capacity (app)
   "Return an alist of configured transport limits and live SSE admission counters.
@@ -419,6 +413,11 @@ Missing limits use backend defaults. Counts are per app, not per process."
       (let ((limit (stream-budget-limit budget))
             (used (stream-budget-used budget)))
         `((:sse_admitted . ,used)
+          (:sse_opens . ,(stream-budget-opens budget))
+          (:sse_reconnects . ,(stream-budget-reconnects budget))
+          (:sse_error_retries . ,(stream-budget-error-retries budget))
+          (:sse_replacements . ,(stream-budget-replacements budget))
+          (:sse_disconnects . ,(stream-budget-disconnects budget))
           (:sse_peak . ,(stream-budget-peak budget))
           (:sse_rejected . ,(stream-budget-rejected budget))
           (:sse_overflows . ,(stream-budget-overflows budget))

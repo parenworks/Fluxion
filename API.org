@@ -880,7 +880,11 @@ Inherits from: =fluxion-error=
 
 *** =session-event-queue (session)=
 
-: The SSE event queue for this session. Created on first /sse connection.
+: The most recently installed queue, not a collection of live connections.
+
+*** =session-stream-count (session)=
+
+: Count open queues across all views of this session.
 
 *** =session-graph (session)=
 
@@ -965,7 +969,7 @@ Inherits from: =fluxion-error=
 
 *** =app-sse-connection-count (app)=
 
-: Return the number of sessions with active (not closed) event queues.
+: Count live streams, including multiple views of the same session.
 
 *** =app-uptime-seconds (app)=
 
@@ -1079,7 +1083,7 @@ Inherits from: =fluxion-error=
 
 *** =push-events (session events)=
 
-: Publish a batch to the current stream. Disconnected pushes advance the
+: Publish a batch to every current view. Disconnected pushes advance the
 : session cursor but are not retained for replay.
 
 *** =reap-sessions (app)=

@@ -1,5 +1,7 @@
 fluxion.paren.works {
-	encode zstd gzip
+	respond /health 404
+	@compressible not path /sse
+	encode @compressible zstd gzip
 	request_body {
 		max_size 16KB
 	}

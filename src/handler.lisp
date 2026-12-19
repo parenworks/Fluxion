@@ -195,6 +195,17 @@ Returns a Clack response or NIL if the path is not an action route."
 (defun stream-control (type data)
   (format-sse-event (make-instance 'sse-event :type type :data data)))
 
+(defun stream-view (env budget)
+  ;; An opaque, document-local routing key, never a session credential.
+  (let* ((query (getf env :query-string))
+         (params (and query (quri:url-decode-params query)))
+         (view (cdr (assoc "view" params :test #'equal))))
+    (when (equal "1" (cdr (assoc "retry" params :test #'equal)))
+      (bt:with-lock-held ((stream-budget-lock budget))
+        (incf (stream-budget-error-retries budget))))
+    (when (and (stringp view) (<= 1 (length view) 64) (every #'alphanumericp view))
+      view)))
+
 (defun send-stream-text (send text)
   (if (streamp send) (write-string text send) (funcall send text)))
 
@@ -262,14 +273,18 @@ Returns a Clack response or NIL if the path is not an action route."
        ;; A suffix of deltas is unsafe on a stale DOM. Never replay commands.
        (stream-snapshot app session revision "overflow" send))
       (t
-       (let ((batch (and cursor compact (compact-batch events revision))))
-         (when batch (return-from send-stream-batch (send-stream-event send batch))))
-       (dolist (event events)
-         (send-stream-event send event))
-       ;; Keep application SSE ids intact. This marker follows the events it covers.
-       (when cursor
-         (send-stream-event send (make-instance 'sse-event :type "fluxion-cursor"
-                                                :data `(("revision" . ,revision)))))))))
+       (let* ((refresh (member :peer-sync events))
+              (updates (if refresh (remove :peer-sync events) events))
+              (batch (and updates cursor compact (compact-batch updates revision))))
+         (if batch
+             (send-stream-event send batch)
+             (dolist (event updates) (send-stream-event send event)))
+         ;; Never copy the initiating tab's scripts, redirects or private response.
+         ;; Coalesce invalidations, then apply the normal recovery policies.
+         (cond (refresh (stream-snapshot app session revision "peer" send))
+               ((and cursor (not batch))
+                (send-stream-event send (make-instance 'sse-event :type "fluxion-cursor"
+                                                       :data `(("revision" . ,revision)))))))))))
 
 (defmacro with-stream-handoff ((queue) &body body)
   ;; Setup can unwind before Clack invokes its responder, or before Woo
@@ -338,7 +353,10 @@ Returns a Clack response or NIL if the path is not an action route."
       (return-from start-session-stream
         (list 200 '(:content-type "text/event-stream" :cache-control "no-store")
               (list (stream-control "fluxion-expired" '(("reason" . "expired")))))))
-    (multiple-value-bind (queue revision) (install-event-queue session (app-stream-budget app))
+    (multiple-value-bind (queue revision)
+        (install-event-queue session (app-stream-budget app)
+                             (and cursor (stream-view env (app-stream-budget app)))
+                             (plusp (length cursor)))
       (unless queue
         (return-from start-session-stream
           '(503 (:content-type "text/plain" :cache-control "no-store" :retry-after "1"
@@ -350,11 +368,19 @@ Returns a Clack response or NIL if the path is not an action route."
           (prog1 (stream-response app session env cursor queue revision compact)
             (save-request-session app session)))))))
 
-(defun revisioned-response (session response)
+(defun revisioned-response (session response env)
   ;; POST and EventSource travel on independent connections. A snapshot
   ;; begun before this response must not overwrite the newly applied edit.
-  (let ((revision (bt:with-lock-held ((session-stream-lock session))
-                    (incf (session-stream-revision session)))))
+  (let* ((headers (getf env :headers))
+         (origin (and headers (gethash "x-fluxion-view" headers)))
+         (revision
+           (bt:with-lock-held ((session-stream-lock session))
+             (let ((next (incf (session-stream-revision session))))
+               (maphash (lambda (view queue)
+                          (when (and origin view (not (equal view origin)))
+                            (enqueue-event queue :peer-sync next)))
+                        (session-streams session))
+               next))))
     (list (first response)
           (list* :x-fluxion-revision (write-to-string revision) (second response))
           (third response))))
@@ -400,8 +426,8 @@ HTML page response."
           (t
            (multiple-value-bind (session new-session-p)
                (get-or-create-session app env)
-             (let* ((*current-session* session)
-                    (response
+             (let ((*current-session* session))
+               (flet ((dispatch ()
                       (with-graph ((session-graph session))
                        (cond
                        ;; All POST routes require a valid CSRF token
@@ -443,15 +469,22 @@ HTML page response."
                        ;; Default: serve the page
                        (t
                         (funcall page-handler app session env))))))
-               (save-request-session app session)
-               (when (and (eq method :post) (listp response) (eql 200 (first response))
-                          (plusp (hash-table-count (app-recovery-policies app))))
-                 (setf response (revisioned-response session response)))
-               ;; Set session cookie on new sessions (skip for streaming responses)
-               (let ((final (if (and new-session-p (listp response))
-                                (set-session-cookie response session (app-session-cookie-name app))
-                                response)))
-                 (finish-request final))))))))))
+                 ;; Serialize read-modify-write actions and their revision numbers,
+                 ;; not the lifetime of a stream or the response writer.
+                 (let ((response
+                         (if (eq method :post)
+                             (bt:with-lock-held ((session-action-lock session))
+                               (let ((result (dispatch)))
+                                 (if (and (listp result) (eql 200 (first result))
+                                          (plusp (hash-table-count (app-recovery-policies app))))
+                                     (revisioned-response session result env)
+                                     result)))
+                             (dispatch))))
+                   (save-request-session app session)
+                   (finish-request
+                    (if (and new-session-p (listp response))
+                        (set-session-cookie response session (app-session-cookie-name app))
+                        response))))))))))))
 
 ;;; -------------------------------------------------------
 ;;; Start / Stop

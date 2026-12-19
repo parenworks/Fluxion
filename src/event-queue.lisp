@@ -16,6 +16,11 @@
   (used 0)
   (peak 0)
   (rejected 0)
+  (opens 0)
+  (reconnects 0)
+  (error-retries 0)
+  (replacements 0)
+  (disconnects 0)
   (overflows 0)
   (stalls 0)
   (timeouts 0)
@@ -33,6 +38,7 @@
 
 (defclass event-queue ()
   ((budget :initform nil :accessor eq-budget)
+   (on-close :initform nil :accessor eq-on-close)
    ;; Internal wakeup only. Called under the queue lock; never render or
    ;; perform socket I/O here.
    (notify :initform nil :accessor eq-notify)
@@ -143,4 +149,8 @@ Returns events, the batch's final revision and whether any events were dropped."
 
 (defun close-event-queue (queue)
   "Close QUEUE, release its admission slot once and wake any waiting reader."
-  (retire-event-queue queue))
+  (retire-event-queue queue)
+  ;; Detach outside the queue lock: publication takes the session lock first.
+  (let ((cleanup (bt:with-lock-held ((eq-lock queue))
+                   (shiftf (eq-on-close queue) nil))))
+    (when cleanup (funcall cleanup))))

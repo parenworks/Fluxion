@@ -33,6 +33,11 @@
     (defvar *fluxion-sse-base-delay* 1000)
     (defvar *fluxion-sse-max-delay* 30000)
     (defvar *fluxion-sse-cursor* "")
+    ;; One key per document, even for tabs duplicated from sessionStorage.
+    ;; Only reconnects within this document reuse it.
+    (defvar *fluxion-view* (+ (chain -math (random) (to-string 36) (slice 2))
+                              (chain -math (random) (to-string 36) (slice 2))))
+    (defvar *fluxion-snapshot-revisions* (chain -object (create nil)))
     (defvar *fluxion-navigate-callbacks* (array))
 
     (defun fluxion-on-navigate (callback)
@@ -464,6 +469,7 @@ A lost response is not proof the server failed to commit. Never resubmit."
         (chain xhr (open "POST" url t))
         (chain xhr (set-request-header "Content-Type" "application/json"))
         (chain xhr (set-request-header "Accept" "text/event-stream"))
+        (chain xhr (set-request-header "X-Fluxion-View" *fluxion-view*))
         (let ((csrf (fluxion-get-csrf-token)))
           (when csrf
             (chain xhr (set-request-header "X-CSRF-Token" csrf))))
@@ -476,8 +482,9 @@ A lost response is not proof the server failed to commit. Never resubmit."
                        (when (and revision *fluxion-event-source*)
                          (setf (@ *fluxion-event-source* _fluxion-post)
                                (chain -math (max (or (@ *fluxion-event-source* _fluxion-post) 0)
-                                                 (parse-int revision 10))))))
-                     (fluxion-parse-sse-response (@ xhr response-text)))
+                                                 (parse-int revision 10)))))
+                       (fluxion-parse-sse-response (@ xhr response-text)
+                                                   (and revision (parse-int revision 10)))))
                     ((= (@ xhr status) 0)
                      (fluxion-show-error "Response lost. The action may have succeeded. Check before retrying.")
                      (unless *fluxion-sse-reconnect-timer* (fluxion-connect-sse)))
@@ -489,7 +496,7 @@ A lost response is not proof the server failed to commit. Never resubmit."
                              (chain -j-s-o-n (stringify body))
                              "")))))
 
-    (defun fluxion-parse-sse-response (text)
+    (defun fluxion-parse-sse-response (text &optional revision)
       "Parse an SSE text response and dispatch events."
       (let ((blocks (chain text (split (ps:regex "\\n\\n")))))
         (chain blocks (for-each
@@ -508,7 +515,10 @@ A lost response is not proof the server failed to commit. Never resubmit."
                              (when (and event-type (> (@ data-lines length) 0))
                                (let ((data-str (chain data-lines (join (chain -string (from-char-code 10))))))
                                  (let ((data (chain -j-s-o-n (parse data-str))))
-                                   (fluxion-dispatch-event event-type data)))))))))))
+                                   (unless (and revision (string= event-type "fluxion-patch")
+                                                (< revision (getprop *fluxion-snapshot-revisions*
+                                                                    (@ data selector))))
+                                     (fluxion-dispatch-event event-type data))))))))))))
 
     (defun fluxion-dispatch-event (event-type data)
       "Dispatch a parsed SSE event to the appropriate handler."
@@ -834,9 +844,13 @@ STATE is one of: reconnecting, lost, connected."
              ((string= kind "fluxion-sync")
               ;; A later action may have arrived while this snapshot was in flight.
               (when (< (@ data revision) (or (@ source _fluxion-post) 0))
-                (fluxion-connect-sse)
+                (unless (string= (@ data reason) "peer") (fluxion-connect-sse))
                 (return-from fluxion-stream-event))
-              (chain (@ data patches) (for-each fluxion-handle-patch))
+              (chain (@ data patches)
+                     (for-each (lambda (patch)
+                                 (fluxion-handle-patch patch)
+                                 (setf (getprop *fluxion-snapshot-revisions* (@ patch selector))
+                                       (@ data revision)))))
               (setf *fluxion-sse-cursor* (@ data revision))
               (when (> *fluxion-sse-retry-count* 0)
                 (fluxion-show-connection-status "connected"))
@@ -865,6 +879,8 @@ Uses exponential backoff with jitter on connection failure."
         (setf *fluxion-sse-reconnect-timer* nil))
       (let* ((compact (fluxion-qs "meta[name=fluxion-stream][content=compact-v1]"))
              (source (new (-event-source (+ "/sse?sync=1&since=" *fluxion-sse-cursor*
+                                            "&view=" *fluxion-view*
+                                            (if (> *fluxion-sse-retry-count* 0) "&retry=1" "")
                                             (if compact "&compact=1" ""))))))
         (setf *fluxion-event-source* source)
         (setf (@ source onerror)

@@ -172,6 +172,7 @@
    #:close-event-queue
    #:ensure-event-queue
    #:session-event-queue
+   #:session-stream-count
    #:eq-closed-p
    #:start-session-reaper
    #:stop-session-reaper

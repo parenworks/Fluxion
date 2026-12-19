@@ -45,6 +45,7 @@
           (list (render-page
                  :title "Fluxion - Live interfaces in Common Lisp"
                  :csrf-token (session-csrf-token session)
+                 :script-path "/static/fluxion.js?views=1"
                  :head-html "<link rel='icon' href='/static/mark.svg'>
 <link rel='stylesheet' href='/static/site.css'>
 <meta property='og:title' content='Fluxion - Live interfaces in Common Lisp'>
@@ -71,7 +72,8 @@
           ((and get-p (equal path "/static/social.png"))
            (list 200 '(:content-type "image/png") (truename "../brand/social.png")))
           ((if get-p
-               (or (and (eq (getf env :request-method) :get) (equal path "/sse"))
+               (or (and (eq (getf env :request-method) :get)
+                        (member path '("/sse" "/health") :test #'equal))
                    (member path '("/" "/static/site.css" "/static/lattice.svg"
                               "/static/space-grotesk.woff2" "/static/ibm-plex-mono.woff2"
                               "/static/space-grotesk-OFL.txt" "/static/ibm-plex-mono-OFL.txt")

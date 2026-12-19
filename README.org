@@ -382,7 +382,16 @@ Each browser gets its own session with its own component instances. Register a f
 Options on =make-fluxion-app=:
 
 - =:server :woo= - Clack backend (default). Woo uses libev for async I/O. Use =:hunchentoot= for development if you prefer its debug mode. See [[file:GUIDE.org][GUIDE.org]].
-- =:max-streams= - optional per-app limit on live SSE queues. Reconnecting the same session replaces its queue without taking another slot.
+- =:max-streams= - optional per-app limit on live SSE queues. Each browser document has its own view. Reconnecting that view replaces only its own queue without taking another slot.
+
+Tabs sharing a cookie share session state. Session pushes reach all views.
+An action sends its response only to the initiating document. Other views
+refresh components opted into =:recover= via their usual snapshot policies,
+not by replaying the action's scripts or redirects. Clients without a view
+key retain the original single-queue behavior. Deploy the matching runtime.
+The health counters distinguish opens, reconnects with a cursor, client
+error retries, live replacements and disconnects. Disconnects include
+ordinary tab closure; a retry is not proof of a server outage.
 - =:woo-stream-workers 2= - shared SSE formatting workers, independent of the number of Woo streams. Use =:woo-http-workers= to opt into multiple request loops.
 - =:listen-backlog= - requested TCP backlog. Hunchentoot also accepts paired =:max-thread-count= and =:max-accept-count= settings. See [[file:DEPLOYMENT.org::*Connection Capacity][capacity planning]].
 - =:session-ttl 3600= - seconds before idle sessions expire (default 1 hour).

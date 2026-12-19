@@ -21,7 +21,7 @@
   (:documentation "Hash table of component instances for this session, keyed by component-id."))
 
 (defgeneric session-event-queue (session)
-  (:documentation "The SSE event queue for this session. Created on first /sse connection."))
+  (:documentation "The most recently installed queue. Use session-stream-count for live views."))
 
 (defgeneric session-csrf-token (session)
   (:documentation "The session's CSRF token string. Validated on every POST request."))
@@ -52,6 +52,8 @@
                     :accessor session-event-queue
                     :documentation "Event queue for persistent SSE push. Created on first /sse connect.")
    (stream-lock :initform (bt:make-lock "fluxion-session-stream") :reader session-stream-lock)
+   (streams :initform (make-hash-table :test 'equal) :reader session-streams)
+   (action-lock :initform (bt:make-lock "fluxion-session-action") :reader session-action-lock)
    (stream-revision :initform 0 :accessor session-stream-revision)
    (closed :initform nil :accessor session-closed-p)
    (csrf-token      :initform (generate-csrf-token)
@@ -77,16 +79,37 @@
 ;;; Session event queue
 ;;; -------------------------------------------------------
 
-(defun install-event-queue (session budget)
+(defun session-stream-count (session)
+  (bt:with-lock-held ((session-stream-lock session))
+    (loop for queue being the hash-values of (session-streams session)
+          count (not (eq-closed-p queue)))))
+
+(defun detach-stream (session view queue budget)
+  (bt:with-lock-held ((session-stream-lock session))
+    (when (eq queue (gethash view (session-streams session)))
+      (remhash view (session-streams session))
+      (when budget
+        (bt:with-lock-held ((stream-budget-lock budget))
+          (incf (stream-budget-disconnects budget)))))))
+
+(defun install-event-queue (session budget &optional view reconnect)
   (bt:with-lock-held ((session-stream-lock session))
     (when (session-closed-p session)
       (error "Cannot reopen a discarded Fluxion session."))
-    (let* ((old (session-event-queue session))
+    ;; NIL keeps the original replacement semantics for clients without a view.
+    (let* ((old (gethash view (session-streams session)))
            (revision (session-stream-revision session))
            (queue (make-event-queue :revision revision))
            (transfer (and old (retire-event-queue old budget))))
       (when (or transfer (not budget) (reserve-stream budget))
+        (when budget
+          (bt:with-lock-held ((stream-budget-lock budget))
+            (incf (stream-budget-opens budget))
+            (when reconnect (incf (stream-budget-reconnects budget)))
+            (when transfer (incf (stream-budget-replacements budget)))))
         (setf (eq-budget queue) budget
+              (eq-on-close queue) (lambda () (detach-stream session view queue budget))
+              (gethash view (session-streams session)) queue
               (session-event-queue session) queue)
         (values queue revision)))))
 
@@ -100,8 +123,11 @@ Only HTTP streams reserve application capacity."
   (bt:with-lock-held ((session-stream-lock session))
     (when (session-closed-p session) (return-from unmount-session nil))
     (setf (session-closed-p session) t)
-    (let ((queue (session-event-queue session)))
-      (when queue (close-event-queue queue))))
+    (maphash (lambda (view queue)
+               (declare (ignore view))
+               (retire-event-queue queue))
+             (session-streams session))
+    (clrhash (session-streams session)))
   (with-graph ((session-graph session))
     (let ((roots (alexandria:hash-table-values (session-components session)))
           (tree nil))
