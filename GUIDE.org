@@ -1,6 +1,9 @@
 #+title: Fluxion Developer Guide
 #+options: toc:2 num:nil ^:{}
 
+#+attr_html: :alt Fluxion :width 60
+[[file:brand/mark.svg]]
+
 Practical patterns, deployment advice, and architecture notes for building applications with Fluxion.
 
 For API reference, see [[file:API.org][API.org]]. For a quick overview, see [[file:README.org][README.org]].

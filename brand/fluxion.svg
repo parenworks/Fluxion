@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="476" height="120" viewBox="0 0 476 120" role="img" aria-label="Fluxion">
+  <title>Fluxion</title>
+  <g id="mark">
+    <rect width="120" height="120" rx="29" fill="#102437"/>
+    <g fill="none" stroke="#57e4c0" stroke-width="13" stroke-linecap="round">
+      <path d="M22 89C53 89 27 30 65 30H71"/>
+      <path d="M39 70C44 60 51 59 61 59H66"/>
+    </g>
+    <circle cx="94" cy="30" r="9" fill="#57e4c0"/>
+    <circle cx="89" cy="59" r="9" fill="#ff985f"/>
+  </g>
+  <g id="type" fill="none" stroke="#102437" stroke-width="11" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M151 91V30H190M151 58H181"/>
+    <path d="M211 25V80Q211 91 220 91"/>
+    <path d="M237 48V73C237 99 273 97 273 72M273 48V91"/>
+    <path d="M293 48L326 91M326 48L293 91"/>
+    <path d="M347 48V91"/>
+    <circle cx="347" cy="26" r="6.5" fill="#102437" stroke="none"/>
+    <circle cx="388" cy="69.5" r="22"/>
+    <path d="M429 48V91M429 67C429 42 465 40 465 66V91"/>
+  </g>
+</svg>

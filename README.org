@@ -1,6 +1,9 @@
 #+title: Fluxion
 #+options: toc:2 num:nil ^:{}
 
+#+attr_html: :alt Fluxion
+[[file:brand/github.png]]
+
 *A batteries-included Common Lisp web framework built around a reactive core.*
 
 Fluxion is a full-stack framework for building live, server-driven web applications entirely in Common Lisp. Components are ordinary CLOS classes. You render them server-side with Spinneret and the framework streams HTML updates to the browser over Server-Sent Events. The browser runtime is written in Parenscript and compiles to a single small JS file. Application developers write zero JavaScript. All behaviour is expressed through =data-*= attributes in the HTML.
@@ -61,6 +64,8 @@ For reactive computation without the web stack, load
 #+end_src
 
 * Documentation
+
+[[file:brand/README.org][Logo, presentation artwork and social preview]] are available in the repository.
 
 Org is the source format for Fluxion documentation, including examples
 and benchmark guides. Use relative =file:= links and native Org tables

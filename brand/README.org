@@ -1,0 +1,28 @@
+#+title: Fluxion artwork
+#+options: toc:nil num:nil
+
+[[file:github.png]]
+
+One input, two outputs. The curved F splits into two signal paths, a
+reference to the way a change in one Lattice cell reaches its dependants.
+
+| Use | Artwork |
+|-----+---------|
+| Light surfaces and print | [[file:fluxion.svg][Outlined wordmark]] |
+| Dark surfaces | [[file:fluxion-dark.svg][Light lettering]] |
+| Small icons | [[file:mark.svg][Vector mark]] or [[file:mark.png][512 px PNG]] |
+| GitHub README | [[file:github.png][Theme-independent PNG]] |
+| GitHub social preview and presentations | [[file:social.png][1280 × 640 PNG]] |
+
+The palette is midnight =#102437=, mint =#57e4c0= and orange =#ff985f=.
+Leave at least one terminal dot of clear space around the mark. Use
+the mark alone when the lettering becomes hard to read.
+
+The wordmark is drawn as paths. Edit [[file:fluxion.svg][the master]], then run
+=python3 brand/render.py= from the repository root. Rendering requires
+=rsvg-convert= and Noto Sans for the social preview caption. The SVGs
+and generated PNGs have no network or font dependencies.
+
+GitHub displays the root README from the default branch. The repository
+social preview is separate: upload [[file:social.png][social.png]] under Settings,
+General, Social preview. Committing the image alone does not set it.
