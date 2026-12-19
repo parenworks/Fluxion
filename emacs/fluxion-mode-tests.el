@@ -1,0 +1,78 @@
+;;; fluxion-mode-tests.el --- Fluxion editor checks -*- lexical-binding: t; -*-
+
+(require 'ert)
+(require 'fluxion-mode)
+(require 'eglot)
+(require 'flymake)
+
+(ert-deftest fluxion-mode-declarations ()
+  (with-temp-buffer
+    (lisp-mode)
+    (fluxion-mode 1)
+    (insert ";; (fx:defcomponent ignored)\n\"(defaction fake :no)\"\n")
+    (fluxion-insert-component "counter")
+    (fluxion-insert-action "counter" "reset")
+    (check-parens)
+    (should (equal (mapcar #'car (fluxion--definitions))
+                   '("counter" "counter :add" "counter :reset")))
+    (should (eq (key-binding (kbd "C-c f n")) #'fluxion-insert-component))
+    (fluxion-mode -1)
+    (should (eq major-mode 'lisp-mode))
+    (should-not (memq #'fluxion--route-completion completion-at-point-functions))))
+
+(defun fluxion-test--await (predicate)
+  (let ((end (+ (float-time) 12)))
+    (while (and (not (funcall predicate)) (< (float-time) end))
+      (accept-process-output nil 0.1))
+    (should (funcall predicate))))
+
+(ert-deftest fluxion-mode-sextant ()
+  (skip-unless (getenv "SEXTANT"))
+  (let* ((dir (make-temp-file "fluxion-eglot" t))
+         (file (expand-file-name "demo.lisp" dir))
+         (eglot-server-programs `((lisp-mode . (,(getenv "SEXTANT")))))
+         (eglot-sync-connect 8)
+         (eglot-autoshutdown nil)
+         (eglot-send-changes-idle-time 0.1)
+         (source "(fx:defcomponent score :id \"board\")\n(fx:defaction score :add (self) nil)\n(:button :data-on-click \"/action/board/add\")\n")
+         (buffer (progn (write-region source nil file nil 'silent)
+                        (find-file-noselect file))))
+    (unwind-protect
+        (with-current-buffer buffer
+          (lisp-mode)
+          (fluxion-mode 1)
+          (apply #'eglot (eglot--guess-contact))
+          (fluxion-test--await #'eglot-managed-p)
+          ;; The batch runner has no interactive idle cycle to start Flymake.
+          (should flymake-mode)
+          (flymake-start nil t)
+          (goto-char (point-min))
+          (search-forward "/action/board/ad")
+          (let* ((backend (xref-find-backend))
+                 (identifier (xref-backend-identifier-at-point backend))
+                 (refs (xref-backend-definitions backend identifier)))
+            (should (= 2 (xref-file-location-line (xref-item-location (car refs))))))
+          (let ((hover (jsonrpc-request (eglot-current-server) :textDocument/hover
+                                        (eglot--TextDocumentPositionParams))))
+            (should (string-match-p "defaction score :add" (plist-get hover :contents))))
+          (pcase-let ((`(,start ,end ,table . ,_) (fluxion--route-completion)))
+            (should (equal "add" (buffer-substring-no-properties start end)))
+            (should (member "add" (all-completions "ad" table))))
+          (insert "x")
+          (eglot--signal-textDocument/didChange)
+          (let ((has-warning
+                 (lambda ()
+                   (seq-some (lambda (d) (string-match-p "No :adxd handler" (flymake-diagnostic-text d)))
+                             (flymake-diagnostics)))))
+            (fluxion-test--await has-warning)
+            (delete-char -1)
+            (eglot--signal-textDocument/didChange)
+            (fluxion-test--await (lambda () (not (funcall has-warning))))))
+      (with-current-buffer buffer
+        (when (eglot-current-server) (eglot-shutdown (eglot-current-server)))
+        (set-buffer-modified-p nil))
+      (kill-buffer buffer)
+      (delete-file file)
+      (delete-directory dir))))
+
+;;; fluxion-mode-tests.el ends here

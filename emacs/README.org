@@ -1,0 +1,72 @@
+#+title: Fluxion mode for Emacs
+
+=fluxion-mode= is an opt-in minor mode for Common Lisp buffers on Emacs
+29.1 or later. It does not replace Lisp mode, start a server, install
+packages or change your SLY or Eglot setup.
+
+* Try it
+
+Use =M-x load-file= on [[file:fluxion-mode.el][fluxion-mode.el]], open [[file:../site/counter.lisp][the counter example]],
+and run =M-x fluxion-mode=. Alternatively add this to your init file,
+adjusting the checkout path:
+
+#+begin_src emacs-lisp
+(add-to-list 'load-path (expand-file-name "~/SourceCode/Fluxion/emacs"))
+(autoload 'fluxion-mode "fluxion-mode" nil t)
+#+end_src
+
+| Key     | Command |
+|---------+---------|
+| C-c f c | Browse declarations in this buffer |
+| C-c f n | Insert a reactive component with an Add one action |
+| C-c f a | Insert an action for an existing class |
+| C-c f j | Look up the definition at point with xref |
+| C-c f p | Open =fluxion-preview-url= (default: local port 5310) |
+| C-c f i | Inspect the application in a connected SLY image |
+
+Set =fluxion-prefix= to an empty string in packages that use Fluxion
+directly. Templates default to =fx:=. The inspector asks for a variable
+such as =fluxion.examples.counter::*app*=. It requests a snapshot of
+the running app's health and stream counters over SLY. It does not
+expose an HTTP endpoint or start a Lisp process.
+
+* Sextant and Eglot
+
+Build [[https://github.com/parenworks/sextant][Sextant]] with Fluxion route support (commit =375c06b= or newer).
+For ordinary Lisp diagnostics in a Fluxion project the language server
+also needs the relevant packages. To build a separate server with
+Fluxion preloaded, run this in the Sextant checkout, assuming sibling
+checkouts, SBCL and Quicklisp:
+
+#+begin_src sh
+sbcl --noinform --non-interactive \
+  --eval '(push (truename "./") asdf:*central-registry*)' \
+  --eval '(push (truename "../Fluxion/") asdf:*central-registry*)' \
+  --eval '(ql:quickload (list :sextant :fluxion/web))' \
+  --eval '(sb-ext:save-lisp-and-die "sextant-fluxion" :toplevel (function sextant:main) :executable t :compression t)'
+#+end_src
+
+Use =C-u M-x eglot= to choose the resulting executable for a project.
+If already connected to an older binary, first run =M-x eglot-shutdown=.
+Use trusted projects: Sextant's normal diagnostics can compile Lisp.
+The SLY image and the Sextant image are separate.
+
+Place point on =add= in =:data-on-click "/action/counter/add"=.
+Use =M-.= for the handler, =M-,= to return, Eldoc for hover, or
+=M-TAB= to complete an action after the final slash. Change =add= to
+=adx= to see an advisory Flymake warning. The route index covers literal
+=:data-on-*= bindings and top-level =defaction= forms in open documents
+in this workspace. It is not an inventory of runtime registrations.
+Generated routes, dynamic IDs and class names reused across packages
+can be ambiguous. Refresh a view's diagnostics after changing handlers
+elsewhere by editing or saving the view.
+
+* Test
+
+From this directory, providing the executable path enables the real
+Eglot, xref, completion, hover and Flymake integration check:
+
+#+begin_src sh
+SEXTANT=/absolute/path/to/sextant-fluxion emacs -Q --batch -L . \
+  -l fluxion-mode-tests.el -f ert-run-tests-batch-and-exit
+#+end_src

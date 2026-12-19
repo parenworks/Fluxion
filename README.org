@@ -67,6 +67,9 @@ For reactive computation without the web stack, load
 
 * Documentation
 
+[[file:emacs/README.org][Fluxion mode for Emacs]] adds component templates and browsing, SLY
+inspection, and action navigation with Sextant, Eglot and Flymake.
+
 [[file:brand/README.org][Logo, presentation artwork and social preview]] are available in the repository.
 
 Org is the source format for Fluxion documentation, including examples
