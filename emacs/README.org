@@ -32,18 +32,20 @@ expose an HTTP endpoint or start a Lisp process.
 
 * Sextant and Eglot
 
-Build [[https://github.com/parenworks/sextant][Sextant]] with Fluxion route support (commit =375c06b= or newer).
-For ordinary Lisp diagnostics in a Fluxion project the language server
-also needs the relevant packages. To build a separate server with
-Fluxion preloaded, run this in the Sextant checkout, assuming sibling
-checkouts, SBCL and Quicklisp:
+With [[https://github.com/parenworks/sextant][modular Sextant]], pass =--module= and the absolute path to
+=extensions/fluxion/sextant-fluxion.asd= to the server. See the
+[[https://github.com/parenworks/sextant/blob/master/docs/EXTENSIONS.org][extension guide]] for an Eglot example. The static route provider does
+not require Fluxion itself. To include the provider and preload the
+runtime for compiler diagnostics in a standalone image, run this in
+the Sextant checkout with sibling checkouts, SBCL and Quicklisp:
 
 #+begin_src sh
 sbcl --noinform --non-interactive \
   --eval '(push (truename "./") asdf:*central-registry*)' \
   --eval '(push (truename "../Fluxion/") asdf:*central-registry*)' \
-  --eval '(ql:quickload (list :sextant :fluxion/web))' \
-  --eval '(sb-ext:save-lisp-and-die "sextant-fluxion" :toplevel (function sextant:main) :executable t :compression t)'
+  --eval '(push (truename "extensions/fluxion/") asdf:*central-registry*)' \
+  --eval '(ql:quickload (list :sextant :sextant-fluxion :fluxion/web))' \
+  --eval '(sb-ext:save-lisp-and-die "sextant-fluxion" :toplevel (function sextant:main) :executable t :save-runtime-options t :compression t)'
 #+end_src
 
 Use =C-u M-x eglot= to choose the resulting executable for a project.
