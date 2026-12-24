@@ -39,8 +39,8 @@ Override or wrap with :around methods for custom content types."))
 ;;; -------------------------------------------------------
 
 (defun serve-static-file (filepath content-type)
-  "Serve a static file as a Clack response."
-  (if (probe-file filepath)
+  "Serve a static file as a Clack response. A NIL FILEPATH is not found."
+  (if (and filepath (uiop:file-exists-p filepath))
       (list 200
             (list :content-type content-type)
             (pathname filepath))
@@ -48,15 +48,24 @@ Override or wrap with :around methods for custom content types."))
             '(:content-type "text/plain")
             '("Not Found"))))
 
+(defun static-pathname (relative directory)
+  "The file that RELATIVE, a decoded URL path, names below DIRECTORY, or NIL.
+Refuses empty, . and .. segments, so the result cannot be absolute or leave
+DIRECTORY, and characters with a special meaning in Lisp pathnames."
+  (let ((segments (uiop:split-string relative :separator "/")))
+    (unless (or (some (lambda (segment) (member segment '("" "." "..") :test #'string=)) segments)
+                (some (lambda (char) (or (find char "\\*?[]~:") (< (char-code char) 32) (= (char-code char) 127)))
+                      relative))
+      (merge-pathnames (uiop:parse-unix-namestring relative) directory))))
+
 (defun static-file-handler (app env)
   "Handle static file requests under /static/."
   (let* ((path (get-request-path env))
          (relative (subseq path (length "/static/")))
          (static-dir (or (app-static-dir app)
                          (asdf:system-relative-pathname "fluxion" "static/")))
-         (filepath (merge-pathnames relative static-dir))
-         (content-type (guess-content-type relative)))
-    (serve-static-file filepath content-type)))
+         (filepath (static-pathname relative static-dir)))
+    (serve-static-file filepath (and filepath (guess-content-type filepath)))))
 
 (defun guess-content-type (filename)
   "Guess content-type from file extension."
