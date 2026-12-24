@@ -15,6 +15,8 @@
       (check :clack (not (equal *system* "fluxion/core"))))))
 
 (check-packages)
+(when (find-package :woo)
+  (load "tools/woo-check.lisp"))
 (cond
   ((equal *system* "fluxion/core")
    (assert (search "fluxion-remove" (fx:format-sse-event (fx:make-remove-event "#a")))))
@@ -31,7 +33,7 @@
      (assert (eq expected (fluxion.server:app-server app)))
      (unwind-protect
           (progn
-            (fx:start app nil :debug nil)
+            (fx:start app (when (eq expected :woo) 'woo-probe) :debug nil)
             (loop repeat 50
                   for body = (ignore-errors (uiop:symbol-call :dexador :get
                                                              "http://127.0.0.1:24004/health"
@@ -39,7 +41,12 @@
                   when (and body (search (symbol-name expected) body :test #'char-equal))
                     return t
                   do (sleep 0.1)
-                  finally (error "~A never served the expected /health" *system*)))
+                  finally (error "~A never served the expected /health" *system*))
+            (when (eq expected :woo)
+              (let ((body (uiop:symbol-call :dexador :get "http://127.0.0.1:24004/probe"
+                                            :keep-alive nil :read-timeout 5)))
+                (assert (equal body (format nil "data: first~%~%data: second~%~%")))
+                (assert (funcall 'woo-probe-passed-p)))))
        (fx:stop app)))))
 (check-packages)
 (format t "~&PASS ~A isolation~%" *system*)

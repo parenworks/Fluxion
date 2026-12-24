@@ -119,6 +119,7 @@ Preload the systems you intend to test before entering the offline sandbox.
 tools/test-postgres                      # initdb, pg_ctl and createdb on PATH
 tools/test-outbox                        # process exits and file-backed SQLite recovery
 tools/test-transports                    # independent ASDF loads and listener checks
+FX_WOO_REPO=/path/to/woo tools/test-transports  # offline check at the pinned upstream commit
 tools/test-browser                       # Node, playwright-core and Chromium
 tools/benchmark-http                     # Node 22+; keep other load tests idle
 STRATA=/path/to/strata tools/test-postgres    # also run Strata database suites
@@ -132,6 +133,28 @@ opt-in. For the browser check, make =playwright-core= resolvable by Node
 (e.g. via =NODE_PATH=), and set =CHROMIUM= if not =/usr/bin/chromium=.
 The scripts also accept a custom non-interactive SBCL invocation as arguments.
 See the [[file:ARCHITECTURE.org::*Compatibility and release gates][test matrix]].
+
+** Woo dependency
+
+The tested baseline is [[https://github.com/fukamachi/woo/pull/140][upstream Woo #140]], pinned in [[file:tools/woo-revision][tools/woo-revision]].
+The merge and the preceding release both report version 0.12.1. Fluxion
+uses =woo:make-event-loop-dispatcher= when exported and keeps the libev
+wakeup for older Quicklisp distributions. No Woo fork is needed.
+
+To select the pin for a development shell, use a local clone of
+=https://github.com/fukamachi/woo.git= containing that commit:
+
+#+begin_src bash
+export FX_WOO_REPO=/path/to/woo
+woo_dir=$(mktemp -d)
+git -C "$FX_WOO_REPO" archive "$(cat tools/woo-revision)" | tar -x -C "$woo_dir"
+export CL_SOURCE_REGISTRY="$woo_dir/:${CL_SOURCE_REGISTRY:-}"
+#+end_src
+
+Start a fresh Lisp. Both =woo= and =clack-handler-woo= should resolve to
+that directory. The offline transport check instead extracts the same
+commit inside its sandbox and verifies both paths. Keep the clone outside
+=/tmp= for that check. Omit =FX_WOO_REPO= to test the normal ASDF selection.
 
 ** Local release check
 

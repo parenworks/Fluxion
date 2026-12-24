@@ -59,9 +59,10 @@ without libev; core, client and web load without either listener.
 [[file:BENCHMARKS.org][2,048-stream trial]] with stock Woo. Investigate the slow reconnect wave
 before treating these local results as deployment targets.
 
-** DONE Submit owner-loop dispatch to Woo
-[[https://github.com/fukamachi/woo/pull/140][Woo PR #140]] addresses [[https://github.com/fukamachi/woo/issues/134][Woo #134]]. Keep stock Woo support while the API is
-under review. Output-drain notification is a separate concern.
+** DONE Adopt upstream Woo owner-loop dispatch
+[[https://github.com/fukamachi/woo/pull/140][Woo PR #140]] merged on 2026-12-20 at [[https://github.com/fukamachi/woo/commit/14774da735fc64e8085e3f101b24d342f89e8046][14774da]]. The adapter uses the public
+dispatcher and supports older Woo builds. [[file:README.org::*Woo dependency][Verify the pinned revision]]
+separately from the installed distribution. Output drain remains separate.
 
 * P2 - Incremental computation and observability
 

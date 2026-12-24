@@ -102,11 +102,11 @@ listener adapter must not reimplement these policies.
   abort the writer on disconnect or failure. A successful write is not
   proof of browser delivery.
 
-Woo's private buffer check and libev watcher management stay confined to
-[[file:src/woo-stream.lisp][the Woo adapter]]. The proposed upstream callback API for
-[[https://github.com/fukamachi/woo/issues/134][Woo #134]] is not a dependency. Loop dispatch alone does not report
-write completion or replace backpressure. [[file:tools/test-transports][The isolation checks]] run
-each load boundary in a separate Lisp and exercise real listeners.
+[[file:src/woo-stream.lisp][The Woo adapter]] captures the socket's dispatcher on its request thread
+using [[https://github.com/fukamachi/woo/pull/140][Woo #140]]. Loop dispatch does not report write completion, so the
+private buffer check and flush callback remain in the adapter.
+[[file:tools/test-transports][The isolation checks]] run each load boundary in a separate Lisp and
+verify that real streaming writes return to the owning thread.
 
 * Request and rendering lifecycle
 
@@ -318,9 +318,11 @@ is session stream, queue, then budget or dispatcher. No rendering or
 socket writes occur under those locks.
 
 Woo uses a bounded per-app FIFO of formatting jobs. At most one job or
-write is outstanding per stream. An idle stream holds an async watcher
-and a keepalive timer, not a sleeping writer thread. A worker prepares
-one batch of UTF-8 chunks and signals =ev_async_send= under the queue lock.
+write is outstanding per stream. A worker prepares one batch of UTF-8
+chunks. The adapter coalesces notifications under the queue lock. On
+older Woo it signals a per-stream async watcher. With the shared Woo
+dispatcher, =:full= defers delivery to the stream's next keepalive tick.
+On =:stopped= the socket close hook cleans up even if no callback runs.
 The socket owner writes one chunk per turn, registers flush callbacks
 and frees the watchers. After a partial write, wait for Woo to drain
 before scheduling the next chunk. A formatter still holds the complete

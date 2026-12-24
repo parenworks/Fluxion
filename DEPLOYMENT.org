@@ -20,7 +20,8 @@ own event loop. Hunchentoot holds a request thread for each stream until
 it ends. Budget additional capacity for ordinary HTTP actions.
 
 On Woo the worker formats events and hands each chunk back to the socket's
-libev loop with =ev_async_send=. Only the loop calls the Clack writer.
+owner via [[file:README.org::*Woo dependency][Woo's dispatcher]] or a libev wakeup on older builds.
+Only the loop calls the Clack writer.
 Test a sequence of patches, not just the first one: an initial write can
 reach the browser even if the writer then fails. =tools/test-browser=
 exercises both backends, reloads two independent sessions and checks cleanup.
@@ -69,9 +70,11 @@ Woo allows one batch per stream in preparation or awaiting write completion.
 While a socket is backlogged, updates stay in its 1,024-event queue.
 Recovery-aware clients get a fresh snapshot of opted-in roots after
 overflow, not replay. A batch still undrained after 15 seconds is disconnected
-at the next timer check (normally within five more seconds). The shared
-dispatcher holds at most 4,096 pending jobs; saturation ends the affected
-stream rather than blocking the publisher. Neither limit is a byte quota:
+at the next timer check (normally within five more seconds). Fluxion's
+formatting pool holds at most 4,096 pending jobs; saturation ends the
+affected stream rather than blocking the publisher. If Woo's separate
+callback queue fills, the stream timer delivers the prepared chunk on
+the next tick instead. Neither queue limit is a byte quota:
 cap application payload sizes separately. Never use SSE as durable storage.
 
 * Building for Production

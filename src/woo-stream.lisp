@@ -1,5 +1,4 @@
-;;;; Woo owns the socket and both watchers. Workers only prepare SSE data
-;;;; and signal ev_async_send. They never wait for a client to read it.
+;;;; Woo owns the socket. Workers only prepare SSE data and wake its loop.
 
 ;; Clack probes a slash-named package before its legacy dotted name.
 ;; Use our own name to avoid a runtime ASDF load in deployed images.
@@ -120,16 +119,25 @@
   (let ((callback (woo.ev.event-loop:callbacks (- (cffi:pointer-address watcher)))))
     (when callback (funcall callback))))
 
-(defun start-woo-stream (app socket queue writer prepare initial-p period)
+(defun woo-dispatcher (socket)
+  ;; Woo #140 landed without a version bump. Older Quicklisp builds use libev.
+  (multiple-value-bind (make-dispatcher status)
+      (find-symbol "MAKE-EVENT-LOOP-DISPATCHER" :woo)
+    (when (eq status :external)
+      (funcall make-dispatcher socket))))
+
+(defun start-woo-stream (app socket queue writer prepare initial-p period
+                         &optional (dispatch (woo-dispatcher socket)))
   "One outstanding job or write per stream. PREPARE returns a complete SSE batch."
   (let* ((pool (app-stream-pool app))
          (budget (app-stream-budget app))
          (loop woo.ev:*evloop*)
          (previous (woo.ev:socket-close-cb socket))
-         (watcher (cffi:foreign-alloc '(:struct lev:ev-async)))
+         (watcher (unless dispatch (cffi:foreign-alloc '(:struct lev:ev-async))))
          (timer (cffi:foreign-alloc '(:struct lev:ev-timer)))
-         (key (- (cffi:pointer-address watcher)))
+         (key (when watcher (- (cffi:pointer-address watcher))))
          (timer-key (- (cffi:pointer-address timer)))
+         (pending nil)
          (busy nil)
          (chunks nil)
          (blocked-at nil))
@@ -137,52 +145,60 @@
         ((dispose ()
            ;; Owner loop only. Stop future async sends before freeing memory.
            (bt:with-lock-held ((eq-lock queue))
-             (when watcher
+             (when timer
                (setf (eq-notify queue) nil)
-               (lev:ev-async-stop loop watcher)
+               (when watcher
+                 (lev:ev-async-stop loop watcher)
+                 (woo.ev.event-loop:remove-callbacks key)
+                 (cffi:foreign-free watcher))
                (lev:ev-timer-stop loop timer)
-               (woo.ev.event-loop:remove-callbacks key)
                (woo.ev.event-loop:remove-callbacks timer-key)
-               (cffi:foreign-free watcher)
                (cffi:foreign-free timer)
-               (setf watcher nil chunks nil)
+               (setf timer nil watcher nil dispatch nil chunks nil)
                (when (woo.ev:socket-open-p socket)
                  (setf (woo.ev:socket-close-cb socket) previous))))
            (close-event-queue queue))
          (abort-stream ()
            (ignore-errors (woo.ev:close-socket socket))
            (dispose))
+         (wake ()
+           ;; Under EQ-LOCK. Coalesce close and data notifications, as ev_async
+           ;; does. A full loop leaves this one delivery for the owner timer.
+           (cond (watcher (lev:ev-async-send loop watcher))
+                 ((not pending)
+                  (multiple-value-bind (accepted reason) (funcall dispatch #'deliver)
+                    (setf pending (if accepted :queued reason))))))
          (encode ()
            ;; No queue or pool lock around rendering or session storage.
            (handler-case
                (unless (eq-closed-p queue)
                  (let ((data (funcall prepare)))
                    (bt:with-lock-held ((eq-lock queue))
-                     (when watcher
+                     (when timer
                        (setf chunks data)
-                       (lev:ev-async-send loop watcher)))))
+                       (wake)))))
              (error (e)
                (close-event-queue queue)
                (when (app-request-log app)
                  (format *error-output* "~&Fluxion stream stopped: ~A~%" e)))))
          (schedule ()
            ;; Under EQ-LOCK. The close signal also interrupts a stalled write.
-           (cond ((eq-closed-p queue) (lev:ev-async-send loop watcher))
+           (cond ((eq-closed-p queue) (wake))
                  ((not busy)
                   (setf busy t)
                   (unless (and pool (submit-stream-job pool #'encode))
                     (bt:with-lock-held ((stream-budget-lock budget))
                       (incf (stream-budget-saturated budget)))
                     ;; A NIL batch terminates the stream on the owning loop.
-                    (lev:ev-async-send loop watcher)))))
+                    (wake)))))
          (written ()
            (setf blocked-at nil)
            (bt:with-lock-held ((eq-lock queue))
              ;; Woo clears its write callback after returning. Resume on a
              ;; later loop turn; never overwrite a partial write's callback.
-             (when watcher
+             (when timer
                (if chunks
-                   (lev:ev-async-send loop watcher)
+                   (wake)
                    (progn
                      (setf busy nil)
                      (when (or (eq-events queue) (eq-closed-p queue))
@@ -190,6 +206,8 @@
          (deliver ()
            (handler-case
                (let ((data (bt:with-lock-held ((eq-lock queue))
+                             (unless timer (return-from deliver))
+                             (setf pending nil)
                              (unless (eq-closed-p queue) (pop chunks)))))
                  (cond
                    ((null data)
@@ -199,7 +217,7 @@
                    (t
                     (funcall writer data)
                     ;; No further chunk or event drain before write completion.
-                    (when (and watcher (woo.ev:socket-open-p socket))
+                    (when (and timer (woo.ev:socket-open-p socket))
                       (if (woo.ev.socket::buffer-empty-p socket)
                           (written)
                           (progn
@@ -213,16 +231,19 @@
                   (bt:with-lock-held ((stream-budget-lock budget))
                     (incf (stream-budget-timeouts budget)))
                   (abort-stream))
-                 (t (bt:with-lock-held ((eq-lock queue)) (schedule))))))
-      (lev:ev-async-init watcher 'woo-stream-ready)
+                 ((bt:with-lock-held ((eq-lock queue))
+                    (if (eq pending :full) t (progn (schedule) nil)))
+                  (deliver)))))
+      (when watcher
+        (lev:ev-async-init watcher 'woo-stream-ready)
+        (setf (woo.ev.event-loop:callbacks key) #'deliver)
+        (lev:ev-async-start loop watcher))
       (lev:ev-timer-init timer 'woo-stream-ready period period)
-      (setf (woo.ev.event-loop:callbacks key) #'deliver
-            (woo.ev.event-loop:callbacks timer-key) #'tick
+      (setf (woo.ev.event-loop:callbacks timer-key) #'tick
             (woo.ev:socket-close-cb socket)
             (lambda (closed)
               (dispose)
               (when previous (funcall previous closed))))
-      (lev:ev-async-start loop watcher)
       (lev:ev-timer-start loop timer)
       (bt:with-lock-held ((eq-lock queue))
         (setf (eq-notify queue) #'schedule)

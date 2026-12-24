@@ -5,6 +5,13 @@ if (( $# == 0 )); then set -- sbcl --noinform --non-interactive; fi
 for system in fluxion/core fluxion/web fluxion/woo fluxion/hunchentoot fluxion; do
   FX_SYSTEM="$system" bwrap --die-with-parent --unshare-net --ro-bind / / \
     --dev /dev --proc /proc --tmpfs /tmp --setenv XDG_CACHE_HOME /tmp/cache \
-    "$@" --eval '(require :asdf)' --eval '(push (truename "./") asdf:*central-registry*)' \
-    --load tools/transport-check.lisp
+    bash -seu -o pipefail -- "$@" <<'SCRIPT'
+if [[ -n ${FX_WOO_REPO:-} ]]; then
+  mkdir /tmp/woo
+  git -C "$FX_WOO_REPO" archive "$(cat tools/woo-revision)" | tar -xf - -C /tmp/woo
+  set -- "$@" --eval '(require :asdf)' --eval '(push #p"/tmp/woo/" asdf:*central-registry*)'
+fi
+exec "$@" --eval '(require :asdf)' --eval '(push (truename "./") asdf:*central-registry*)' \
+  --load tools/transport-check.lisp </dev/null
+SCRIPT
 done
