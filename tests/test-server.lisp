@@ -695,3 +695,29 @@ Each call creates a fresh queue, closing the previous one for SSE reconnect safe
       (lambda () (make-instance 'test-widget)))
     ;; The factory should be stored (we test indirectly via the hash table)
     (is (not (null app)))))
+
+(test static-files-stay-in-their-directory
+  "Only files below the static directory are served, however the path is written."
+  (uiop:with-temporary-file (:pathname marker :type "txt")
+    (let* ((root (uiop:ensure-directory-pathname
+                  (format nil "~Afluxion-static-~36R/" (namestring (uiop:temporary-directory)) (random (expt 36 8)))))
+           (static (merge-pathnames "static/" root))
+           (app (fluxion.server:make-fluxion-app :static-dir static :request-log nil))
+           (handler (fluxion.server::make-clack-app app nil)))
+      (flet ((put (name)
+               (let ((file (merge-pathnames name root)))
+                 (ensure-directories-exist file)
+                 (alexandria:write-string-into-file "x" file)))
+             (status (path) (first (funcall handler (list :path-info path :request-method :get)))))
+        (unwind-protect
+             (progn
+               (mapc #'put '("secret.txt" "static/site.css" "static/img/a.b.png" "static/.well-known/x"))
+               (dolist (path '("/static/site.css" "/static/img/a.b.png" "/static/.well-known/x"))
+                 (is (eql 200 (status path)) "~A should be served" path))
+               (dolist (path (list "/static/../secret.txt" "/static/img/../../secret.txt" "/static/img/../site.css"
+                                   (format nil "/static/~A" (namestring marker)) "/static//etc/hostname"
+                                   "/static/~/.bashrc" "/static/*.css" "/static/site.[c]ss" "/static/..\\secret.txt"
+                                   "/static/" "/static/img" "/static/img/" "/static/./site.css" "/static/missing.css"
+                                   (format nil "/static/site.css~C" (code-char 0))))
+                 (is (eql 404 (status path)) "~S should not be served" path)))
+          (uiop:delete-directory-tree root :validate t))))))
