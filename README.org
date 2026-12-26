@@ -16,6 +16,12 @@ The reactive layer is called Lattice. Cells hold values, computed cells derive f
 
 Beyond the reactive UI, Fluxion provides the full application stack as modular ASDF systems: database abstraction (SQLite and PostgreSQL), relational joins, session persistence, user accounts with hierarchical permissions, authentication, IP bans, and granular rate limiting. Load only what you need.
 
+* Community and support
+
+[[https://web.libera.chat/#paren.works][Join the conversation]] in =#paren.works= on Libera.Chat. Bring a question
+about Common Lisp, reactive interfaces or something you're building.
+No installation required. For reproducible bugs, use [[https://github.com/parenworks/Fluxion/issues][GitHub Issues]].
+
 * Core Ideas
 
 - *CLOS components* - UI components are ordinary CLOS classes with =render= and =handle-action= methods.

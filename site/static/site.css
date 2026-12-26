@@ -97,6 +97,7 @@ h3 { font-size: 1.28rem; letter-spacing: -.035em; margin: 9px 0; }
 .start { display: grid; grid-template-columns: 1fr minmax(0, 1.3fr); align-items: center; gap: 6%; }
 .start pre { background: var(--panel); border: 1px solid #30485a; border-radius: 12px; line-height: 2.2; color: var(--mint); }
 .start h2 { margin-bottom: 18px; }
+#community p + p { margin-top: 1rem; }
 .start p code { white-space: nowrap; font-size: .88rem; }
 .textlink { color: var(--mint); gap: .5rem; margin-top: 19px; font-weight: 600; }
 .docs a { padding: 20px 0; border-top: 1px solid var(--rule); font-size: 1.09rem; }
